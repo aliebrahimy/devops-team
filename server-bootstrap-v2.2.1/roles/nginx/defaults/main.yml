@@ -1,0 +1,2 @@
+---
+nginx_log_dir: "{{ (srvb_paths | default({})).get('nginx', {}).get('log_dir', '/opt/nginx/logs') }}"

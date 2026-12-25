@@ -1,0 +1,90 @@
+{
+  "api_version": "2.0",
+  "request": {
+    "project_name": "ha-nginx-plan",
+    "execution_mode": "plan",
+    "preflight": "offline",
+    "requested_by": "ansibleforms",
+    "change_ticket": ""
+  },
+  "connection": {
+    "ansible_user": "root",
+    "privilege_mode": "direct_root"
+  },
+  "targets": [
+    {
+      "target_ip": "192.0.2.21",
+      "hostname": {
+        "mode": "manual",
+        "value": "web-master"
+      },
+      "operations": [
+        "install-nginx",
+        "set-hostname"
+      ],
+      "server_description": "web-master",
+      "stack": "nginx",
+      "topology": {
+        "ha_group": "web-ha",
+        "ha_role": "master"
+      }
+    },
+    {
+      "target_ip": "192.0.2.22",
+      "hostname": {
+        "mode": "generated"
+      },
+      "operations": [
+        "install-nginx",
+        "set-hostname",
+        "generate-hostname"
+      ],
+      "server_description": "web-backup",
+      "stack": "nginx",
+      "topology": {
+        "ha_group": "web-ha",
+        "ha_role": "backup"
+      }
+    }
+  ],
+  "topology": {
+    "ha_groups": [
+      {
+        "id": "web-ha",
+        "service": "nginx",
+        "members": {
+          "master": "192.0.2.21",
+          "backup": "192.0.2.22"
+        },
+        "keepalived": {
+          "enabled": true,
+          "vip": "192.0.2.20",
+          "vrid": 51,
+          "check_ports": [
+            9080
+          ]
+        },
+        "synchronization": {
+          "enabled": true,
+          "paths": [
+            "/etc/nginx/"
+          ]
+        }
+      }
+    ]
+  },
+  "profiles": {
+    "monitoring": []
+  },
+  "storage_profiles": [],
+  "storage_plans": [],
+  "security": {
+    "apply_acknowledgement": false,
+    "lvm_wipe_acknowledgement": false,
+    "sshconfig_acknowledgement": false
+  },
+  "operations_policy": {
+    "fail_on_unassigned_operation": true,
+    "fail_on_partial_execution": true
+  }
+}

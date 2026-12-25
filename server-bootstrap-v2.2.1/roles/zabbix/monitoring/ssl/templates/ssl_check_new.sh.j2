@@ -1,0 +1,7 @@
+#!/bin/bash
+
+expire_day=$(/etc/zabbix/scripts/zext_ssl_cert.sh -d {{ ssl_check_host }} {{ ssl_check_port }})
+echo $expire_day
+
+/usr/bin/zabbix_sender -z {{ zabbix_server }} -p {{ zabbix_sender_port | default(10053) | int }} -s {{ user_defined_hostname }} -k {{ zabbix_key }} -o $expire_day
+

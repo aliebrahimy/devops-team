@@ -1,0 +1,97 @@
+---
+- name: Execute approved controller operations
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  vars:
+    controller_host: "{{ lookup('env', 'CONTROLLER_HOST') | default('', true) }}"
+    controller_oauth_token: "{{ lookup('env', 'CONTROLLER_OAUTH_TOKEN') | default('', true) }}"
+    gitlab_ssh_key_file: "{{ lookup('env', 'GITLAB_SSH_KEY_FILE') | default('', true) }}"
+    git_ssh_command: "ssh -i {{ gitlab_ssh_key_file | quote }} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+    linux_team_git_dir: >-
+      {{ lookup('env', 'LINUX_TEAM_GIT_DIR') | default('/tmp/awx-linux-team-' ~ (lookup('env', 'AWX_JOB_ID') | default('manual',
+      true)), true) }}
+    server_prep_file: Server-Preparation.txt
+    git_repo_root: "{{ lookup('env', 'GENERAL_CONFIG_GIT_DIR') | default(bootstrap_runtime.path ~ '/general-config', true) }}"
+    bootstrap_generated_file: "{{ bootstrap_runtime.path }}/generated.jsonl"
+    bootstrap_operations: "{{ sb.ops }}"
+    project_name: "{{ sb.audit.project }}"
+    bootstrap_launch_user: "{{ sb.audit.requested_by }}"
+  tasks:
+    - name: Prepare controller repositories
+      when: sb.valid and sb.apply and sb.live and approved and sb.ops | intersect(['generate-hostname','update-sshconfig'])
+        | length > 0
+      block:
+        - ansible.builtin.tempfile:
+            state: directory
+            prefix: bootstrap-
+          register: bootstrap_runtime
+        - name: Clone General-Config into writable job directory
+          ansible.builtin.git:
+            repo: "{{ general_config_git_url | default('git@git.bmi.net:linux-team/general-config.git') }}"
+            dest: "{{ git_repo_root }}"
+            version: "{{ general_config_git_branch | default('master') }}"
+            key_file: "{{ gitlab_ssh_key_file }}"
+            accept_hostkey: true
+            update: true
+          environment:
+            GIT_SSH_COMMAND: "{{ git_ssh_command }}"
+          when: "'generate-hostname' in bootstrap_operations"
+          no_log: true
+        - name: Clone Linux-Team into writable job directory
+          ansible.builtin.git:
+            repo: git@192.168.232.135:linux-team/linux-team.git
+            dest: "{{ linux_team_git_dir }}"
+            version: master
+            key_file: "{{ gitlab_ssh_key_file }}"
+            accept_hostkey: false
+            update: true
+          environment:
+            GIT_SSH_COMMAND: "{{ git_ssh_command }}"
+          when: "'update-sshconfig' in bootstrap_operations"
+          no_log: true
+        - ansible.builtin.include_tasks: controller.yml
+          loop: "{{ sb.rows }}"
+          loop_control:
+            loop_var: node
+            label: "{{ node.ip }}"
+      rescue:
+        - ansible.builtin.set_fact:
+            controller_failed: true
+      always:
+        - ansible.builtin.file:
+            path: "{{ bootstrap_runtime.path }}"
+            state: absent
+          when: bootstrap_runtime.path is defined
+- name: Apply approved operations in dependency order
+  hosts: srvb_v21
+  become: false
+  gather_facts: false
+  strategy: linear
+  vars_files:
+    - ../vars/bootstrap-paths.yml
+  vars:
+    target_ip: "{{ row.ip }}"
+    srvb_host_ops: "{{ row.ops }}"
+    srvb_stack: "{{ row.stack }}"
+    srvb_ha_group: "{{ row.ha }}"
+    srvb_zabbix_profile: "{{ row.monitoring }}"
+    server_description: "{{ row.description }}"
+    project_name: "{{ hostvars['localhost'].sb.audit.project }}"
+    control_results: "{{ hostvars['localhost'].controller_log.get(row.ip,{}) }}"
+    user_defined_hostname: "{{ control_results.get('generate-hostname',{}).get('hostname',row.hostname) }}"
+    final_hostname: "{{ user_defined_hostname }}"
+    zabbix_proxy_name: "{{ hostvars['localhost'].zabbix_proxy_name | default('') }}"
+    zabbix_server: "{{ (lookup('env','ZABBIX_PROXY_MAP_JSON') | from_json)[zabbix_proxy_name] }}"
+  tasks:
+    - name: Execute target plan
+      when: hostvars['localhost'].sb.valid and hostvars['localhost'].sb.apply and hostvars['localhost'].sb.live and hostvars['localhost'].approved
+        and not (hostvars['localhost'].controller_failed | default(false)) and not (control_results.values() | selectattr('status','equalto','FAILED')
+        | list | length)
+      block:
+        - ansible.builtin.set_fact:
+            operation_log: {}
+            stopped: false
+            new_lvs: []
+        - ansible.builtin.import_tasks: bootstrap-profile.yml

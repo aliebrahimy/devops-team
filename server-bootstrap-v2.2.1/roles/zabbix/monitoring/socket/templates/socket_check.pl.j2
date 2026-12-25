@@ -1,0 +1,17 @@
+#!/usr/bin/perl -w
+use strict;
+require IO::Socket;
+
+my $socket = IO::Socket::INET->new(
+    PeerAddr => '{{ item.host }}',
+    PeerPort => {{ item.port }},
+    Proto    => 'tcp',
+    Timeout  => 2
+);
+
+if ($socket) {
+    print "1\n";
+}
+else {
+    print "0\n";
+}

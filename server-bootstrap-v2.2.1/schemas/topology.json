@@ -1,0 +1,93 @@
+{
+  "type": "object",
+  "properties": {
+    "ha_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "service",
+          "members"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service": {
+            "enum": [
+              "nginx",
+              "haproxy",
+              "openresty"
+            ]
+          },
+          "members": {
+            "type": "object",
+            "required": [
+              "master",
+              "backup"
+            ],
+            "properties": {
+              "master": {
+                "type": "string",
+                "format": "ipv4"
+              },
+              "backup": {
+                "type": "string",
+                "format": "ipv4"
+              }
+            },
+            "additionalProperties": false
+          },
+          "keepalived": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "vip": {
+                "type": "string",
+                "format": "ipv4"
+              },
+              "vrid": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255
+              },
+              "check_ports": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          },
+          "synchronization": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^/[A-Za-z0-9_+./-]+$"
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

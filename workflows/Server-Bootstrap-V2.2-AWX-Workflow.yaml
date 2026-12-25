@@ -1,0 +1,23 @@
+name: Server Bootstrap V2.2 Request V2 Workflow
+description: Request V2 bootstrap followed by optional future operation jobs.
+workflow_nodes:
+  - identifier: bootstrap_request_v2
+    type: job_template
+    template: Server Bootstrap V2.1 Offline Plan Lab
+    run_if: always
+    extra_vars_source: request_v2
+  - identifier: app_server_future
+    type: job_template
+    template: Server Bootstrap App Server Future
+    run_if: success
+    condition: "request_v2.targets | selectattr('operations','contains','app_server') | list | length > 0"
+  - identifier: rke2_future
+    type: job_template
+    template: Server Bootstrap RKE2 Future
+    run_if: success
+    condition: "request_v2.targets | selectattr('operations','contains','rke2') | list | length > 0"
+  - identifier: followups_future
+    type: job_template
+    template: Server Bootstrap Followups Future
+    run_if: success
+    condition: "request_v2.followup_operations | default([]) | length > 0"

@@ -1,0 +1,1610 @@
+---
+- name: Server Bootstrap V4.5.8.27 - AnsibleForms 7.13
+  type: workflow
+  description: "Server Bootstrap workflow for AnsibleForms 7.13: automatic
+    editable review tables and RKE2 node addresses."
+  roles:
+    - admin
+  wizard:
+    - subform: SRVB-V40-Topology-V455-V45827
+      name: topology
+      title: Topology and Policy
+    - subform: SRVB-V457-RKE2-Workflow-Options-V45827
+      name: rke2
+      title: RKE2 Operations
+      when: ($(__parent__.topology.server_groups) || []).some(g =>
+        ['K8S-Masters','K8S-Workers'].includes(g.stack))
+    - subform: SRVB-V40-Review-V455-V45827
+      name: review
+      title: Review and Edit AWX Request
+  workflow: Server Bootstrap V2.1 Request V2 Workflow
+  fields: []
+- name: SRVB-V40-Hostname-Row-V455-V45827
+  type: subform
+  description: Optional hostname override for one target IP.
+  fields:
+    - name: target_ip
+      type: text
+      label: Target IP
+      required: true
+      dependencies: []
+    - name: hostname
+      type: text
+      label: Hostname (optional)
+      required: false
+      help: Leave empty to infer generate-hostname and set-hostname.
+      dependencies: []
+- name: SRVB-SD-V3-Group-Item-ReviewCopy-V40Smart-V457-V45827
+  type: subform
+  description: Select target IP addresses, a stack blueprint, and the required
+    capabilities. Technical operations and hostnames are compiled automatically.
+  fields:
+    - name: target_ips
+      type: list
+      label: Target IP Addresses
+      subform: SRVB-V40-Hostname-Row-V455-V45827
+      required: true
+      default: []
+      columns:
+        - target_ip
+        - hostname
+      help: Add one row per server. Leave hostname blank for automatic generation.
+      dependencies: []
+      allowInsert: true
+      allowDelete: true
+    - name: stack
+      type: enum
+      label: Stack Blueprint
+      values:
+        - haproxy
+        - nginx
+        - openresty
+        - minio
+        - kafka
+        - redis
+        - other-stack
+        - K8S-Masters
+        - K8S-Workers
+      required: true
+      default: ""
+      dependencies: []
+    - name: smart_operations_preview
+      type: local
+      label: Operations inferred by the form
+      expression: (() => { const s=String($(stack)||''); const ops=[];
+        if(['nginx','openresty','haproxy','redis'].includes(s))
+        ops.push('install-'+s); ops.push('generate-hostname','set-hostname');
+        if($(do_ad_realm_join)===true)ops.push('ad-realm-join');
+        if($(do_update_sshconfig)===true)ops.push('update-sshconfig');
+        if($(ha_pair)===true){ops.push('keepalived','lsyncd');}
+        if($(monitoring_enabled)===true||$(zabbix_register)===true)ops.push(s==='nginx'?'zabbix-config-for-nginx':(s==='openresty'?'zabbix-config-for-openresty':(s==='haproxy'?'zabbix-config-for-haproxy':'zabbix-config-base')));
+        if($(lvm_enabled)===true)ops.push('lvm'); return ops.join(', '); })()
+      runLocal: true
+      output: true
+      ignoreIncomplete: true
+      help: This list is generated automatically and can be reviewed or edited in the
+        Review step.
+      dependencies: []
+    - name: app_stack_name
+      type: text
+      label: App Stack Name
+      required: true
+      dependencies:
+        - name: stack
+          values:
+            - other-stack
+      help: Enter a custom stack name for the server description and base Zabbix
+        profile, for example api or frontend.
+    - name: stack_install
+      type: checkbox
+      label: Install Stack Software
+      default: true
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+            - redis
+      help: Installs the selected stack software when creating new servers or
+        extending an existing deployment.
+    - name: do_app_server
+      type: checkbox
+      label: Install App Server
+      default: false
+      dependencies:
+        - name: stack
+          values:
+            - other-stack
+    - name: do_generate_hostname
+      type: checkbox
+      label: Generate Hostname
+      default: false
+      dependencies: []
+    - name: do_set_hostname
+      type: checkbox
+      label: Set Hostname
+      default: true
+      dependencies: []
+    - name: do_ad_realm_join
+      type: checkbox
+      label: Join Active Directory
+      default: false
+      dependencies: []
+      help: Optional; detailed values can be adjusted in Review.
+    - name: do_ntp_update
+      type: checkbox
+      label: Enable NTP Update
+      default: false
+      required: false
+      dependencies: []
+      help: Enable ntp-update for every server in this Server Group.
+    - name: do_patch_management_agent
+      type: checkbox
+      label: Enable Patch Management Agent
+      default: false
+      required: false
+      dependencies: []
+      help: Enable patch-management-agent for every server in this Server Group.
+    - name: do_splunk_universal_forwarder
+      type: checkbox
+      label: Enable Splunk Universal Forwarder
+      default: false
+      required: false
+      dependencies: []
+      help: Enable splunk-universal-forwarder for every server in this Server Group.
+    - name: do_tenable_agent
+      type: checkbox
+      label: Enable Tenable Agent
+      default: false
+      required: false
+      dependencies: []
+      help: Enable tenable-agent for every server in this Server Group.
+    - name: do_kasper_agent
+      type: checkbox
+      label: Enable Kasper Agent
+      default: false
+      required: false
+      dependencies: []
+      help: Enable kasper-agent for every server in this Server Group.
+    - name: do_update_sshconfig
+      type: checkbox
+      label: Update SSH configuration
+      default: false
+      dependencies: []
+      help: Optional; detailed values can be adjusted in Review.
+    - name: monitoring_enabled
+      type: checkbox
+      label: Enable monitoring
+      default: false
+      help: Optional; detailed values can be adjusted in Review.
+      dependencies: []
+    - name: zabbix_register
+      type: checkbox
+      label: Register in monitoring
+      default: false
+      help: Optional; detailed values can be adjusted in Review.
+      dependencies: []
+    - name: ha_pair
+      type: checkbox
+      label: Enable high availability pair
+      default: false
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+      help: Optional; detailed values can be adjusted in Review.
+    - name: lb_name_role
+      type: enum
+      label: LB Hostname Role
+      values:
+        - other
+        - publish
+        - backend
+        - minio
+      default: other
+      required: false
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+      help: Other infers backend, publish, or minio from the HA Profile name. Select
+        an explicit role to override.
+    - name: ha_profile
+      type: text
+      label: HA Profile Name (only for Other role)
+      required: false
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+        - name: lb_name_role
+          values:
+            - other
+      help: Leave blank for the Compiler to allocate pairNN; or enter ui, api,
+        internal. First IP is primary; second is backup.
+    - name: keepalived_enabled
+      type: checkbox
+      label: Configure Keepalived
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+    - name: keepalived_vip
+      type: text
+      label: Virtual IP
+      required: false
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+        - name: keepalived_enabled
+          values:
+            - true
+      help: IPv4 with optional CIDR prefix. Must be reserved and available on the
+        correct VLAN.
+      default: ""
+    - name: keepalived_virtual_router_id
+      type: number
+      label: Virtual Router ID (0 = reserve automatically)
+      default: 0
+      required: false
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+        - name: ha_pair
+          values:
+            - true
+        - name: keepalived_enabled
+          values:
+            - true
+    - name: keepalived_check_ports
+      type: text
+      label: Health Check Ports - keepalived script
+      default: 80,443
+      required: false
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+        - name: keepalived_enabled
+          values:
+            - true
+      help: Comma-separated TCP ports used by the keepalived health-check script.
+    - name: lsyncd_enabled
+      type: checkbox
+      label: Configure Lsyncd
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+    - name: lsyncd_paths
+      type: list
+      label: Lsyncd Sync Paths
+      subform: SRVB-SD-V3-Lsyncd-Path-ReviewCopy-V40Smart-V457-V45827
+      columns:
+        - path
+      default: "'$(stack)' === 'nginx' ? [{path: '/etc/nginx/'}] : ('$(stack)' ===
+        'haproxy' ? [{path: '/etc/haproxy/'}] : [{path:
+        '/usr/local/openresty/nginx/conf/'}])"
+      dependencies:
+        - name: lsyncd_enabled
+          values:
+            - true
+        - name: stack
+          values:
+            - haproxy
+            - nginx
+            - openresty
+      help: Absolute source paths to synchronize with Lsyncd. If no paths are
+        provided, the role default paths are used.
+      evalDefault: true
+    - name: lvm_enabled
+      type: checkbox
+      label: Enable storage layout
+      default: false
+      help: Optional; detailed values can be adjusted in Review.
+      dependencies: []
+    - name: lvm_device
+      type: text
+      label: LVM Disk
+      required: true
+      default: ""
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+      help: Use a dedicated laboratory disk. Offline Plan does not inspect or change
+        the disk.
+    - name: lvm_advanced
+      type: checkbox
+      label: Advanced LVM Overrides
+      default: false
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+    - name: lvm_profile_override
+      type: enum
+      label: LVM Profile Override
+      default: auto
+      required: false
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+        - name: lvm_advanced
+          values:
+            - true
+      values:
+        - auto
+        - app-data
+        - haproxy-log
+    - name: lvm_vg_name_override
+      type: text
+      label: VG Name Override
+      default: ""
+      required: false
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+        - name: lvm_advanced
+          values:
+            - true
+    - name: lvm_lv_name_override
+      type: text
+      label: LV Name Override
+      default: ""
+      required: false
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+        - name: lvm_advanced
+          values:
+            - true
+    - name: lvm_mount_point_override
+      type: text
+      label: Mount Point Override
+      default: ""
+      required: false
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+        - name: lvm_advanced
+          values:
+            - true
+    - name: lvm_fs_type_override
+      type: enum
+      label: Filesystem Override
+      default: auto
+      required: false
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+        - name: lvm_advanced
+          values:
+            - true
+      values:
+        - auto
+        - ext4
+        - xfs
+    - name: lvm_lv_size_override
+      type: text
+      label: LV Size Override
+      default: 100%FREE
+      required: false
+      dependencies:
+        - name: lvm_enabled
+          values:
+            - true
+        - name: lvm_advanced
+          values:
+            - true
+    - name: advanced_monitoring
+      type: checkbox
+      label: Advanced Monitoring Settings
+      default: false
+      help: Configure the Zabbix registration mode, agent port, socket checks, and URI
+        monitoring.
+      dependencies:
+        - name: monitoring_enabled
+          values:
+            - true
+    - name: zabbix_add_override
+      type: enum
+      label: Add Host to Zabbix (zabbix_add)
+      values:
+        - yes
+        - no
+      default: yes
+      required: true
+      help: Choose whether the host should be registered in Zabbix. This setting is
+        available only in Advanced Monitoring Settings.
+      dependencies:
+        - name: monitoring_enabled
+          values:
+            - true
+        - name: advanced_monitoring
+          values:
+            - true
+    - name: zabbix_port
+      type: number
+      label: Zabbix Agent Port
+      default: 10052
+      help: Zabbix agent listening port. Defaults to 10052 unless overridden.
+      required: false
+      dependencies:
+        - name: monitoring_enabled
+          values:
+            - true
+        - name: advanced_monitoring
+          values:
+            - true
+    - name: socket_scripts_list
+      type: list
+      label: Socket Monitoring
+      default: []
+      subform: SRVB-SD-V3-Socket-Item-ReviewCopy-V40Smart-V457-V45827
+      columns:
+        - name
+        - host
+        - port
+      dependencies:
+        - name: monitoring_enabled
+          values:
+            - true
+        - name: advanced_monitoring
+          values:
+            - true
+    - name: nginx_uri_mon_parsed
+      type: list
+      label: NGINX / OpenResty URI Monitoring
+      help: Add one or more URI access-log monitors for NGINX or OpenResty. Each row
+        defines a URI name, access log path, and log format.
+      default: []
+      subform: SRVB-SD-V3-Nginx-URI-ReviewCopy-V40Smart-V457-V45827
+      columns:
+        - uri_name
+        - nginx_log_file_path
+        - log_format
+      dependencies:
+        - name: stack
+          values:
+            - nginx
+            - openresty
+        - name: monitoring_enabled
+          values:
+            - true
+        - name: advanced_monitoring
+          values:
+            - true
+    - name: haproxy_uri_mon_parsed
+      type: list
+      label: HAProxy URI Monitoring
+      default: []
+      subform: SRVB-SD-V3-HAProxy-URI-ReviewCopy-V40Smart-V457-V45827
+      columns:
+        - uri_name
+        - haproxy_log_file_path
+        - log_format
+      dependencies:
+        - name: stack
+          values:
+            - haproxy
+        - name: monitoring_enabled
+          values:
+            - true
+        - name: advanced_monitoring
+          values:
+            - true
+- name: SRVB-SD-V3-Socket-Item-ReviewCopy-V40Smart-V457-V45827
+  type: subform
+  description: One socket monitor.
+  fields:
+    - name: name
+      type: text
+      label: Item Key
+      required: true
+      dependencies: []
+    - name: host
+      type: text
+      label: Host
+      default: 127.0.0.1
+      required: true
+      dependencies: []
+    - name: port
+      type: number
+      label: Port
+      required: true
+      dependencies: []
+- name: SRVB-SD-V3-Extend-Node-ReviewCopy-V40Smart-V457-V45827
+  type: subform
+  description: Existing server address and optional hostname.
+  fields:
+    - name: target_ip
+      type: text
+      label: IP Address
+      required: true
+      dependencies: []
+    - name: user_defined_hostname
+      type: text
+      label: Hostname (optional)
+      required: false
+      dependencies: []
+- name: SRVB-SD-V3-Lsyncd-Path-ReviewCopy-V40Smart-V457-V45827
+  type: subform
+  description: One Lsyncd source directory.
+  fields:
+    - name: path
+      type: text
+      label: Source Directory Path
+      required: true
+      help: Absolute directory path, for example /etc/nginx.
+      dependencies: []
+- name: SRVB-REVIEW-Target-Server-V40Smart-V457-V45827
+  type: subform
+  fields:
+    - name: target_ip
+      type: text
+      label: Target IP
+      required: true
+      dependencies: []
+    - name: stack
+      type: enum
+      label: Stack
+      values:
+        - nginx
+        - openresty
+        - haproxy
+        - redis
+        - minio
+        - kafka
+        - other-stack
+        - K8S-Masters
+        - K8S-Workers
+      required: false
+      dependencies: []
+    - name: server_roles
+      type: enum
+      label: Operations
+      values:
+        - set-hostname
+        - generate-hostname
+        - ad-realm-join
+        - update-sshconfig
+        - lvm
+        - install-nginx
+        - install-openresty
+        - install-haproxy
+        - install-redis
+        - app_server
+        - zabbix-config-base
+        - zabbix-config-for-nginx
+        - zabbix-config-for-haproxy
+        - zabbix-config-for-openresty
+      multiple: true
+      default: []
+      output: true
+      help: Operations are preselected from the Server Group configuration. You can
+        add or remove operations for this target. The selected values are sent
+        as the target operations array in Request V2.
+      dependencies: []
+    - name: server_description
+      type: text
+      label: Server Description
+      required: true
+      dependencies: []
+    - name: user_defined_hostname
+      type: text
+      label: Hostname
+      required: false
+      dependencies: []
+- name: SRVB-REVIEW-HA-Group-V40Smart-V457-V45827
+  type: subform
+  fields:
+    - name: group_name
+      type: text
+      label: Group Name
+      required: true
+      dependencies: []
+    - name: lb_type
+      type: enum
+      label: LB Type
+      values:
+        - nginx
+        - haproxy
+        - openresty
+      required: true
+      dependencies: []
+    - name: master_ip
+      type: text
+      label: Master IP
+      required: true
+      dependencies: []
+    - name: backup_ip
+      type: text
+      label: Backup IP
+      required: true
+      dependencies: []
+    - name: keepalived_enabled
+      type: checkbox
+      label: Keepalived Enabled
+      dependencies: []
+    - name: lsyncd_enabled
+      type: checkbox
+      label: Lsyncd Enabled
+      dependencies: []
+    - name: keepalived_vip
+      type: text
+      label: Keepalived VIP
+      required: false
+      dependencies: []
+    - name: keepalived_vrid
+      type: number
+      label: Keepalived VRID
+      dependencies: []
+    - name: keepalived_virtual_router_id
+      type: number
+      label: Virtual Router ID
+      dependencies: []
+    - name: keepalived_check_ports
+      type: yaml
+      label: Health Check Ports
+      default: []
+      dependencies: []
+    - name: lsyncd_custom_paths
+      type: yaml
+      label: Lsyncd Sync Paths
+      default: []
+      dependencies: []
+- name: SRVB-SD-V3-Nginx-URI-ReviewCopy-V40Smart-V457-V45827
+  type: subform
+  description: One NGINX or OpenResty URI log monitor entry.
+  fields:
+    - name: uri_name
+      type: text
+      label: URI Name
+      required: true
+      dependencies: []
+    - name: nginx_log_file_path
+      type: text
+      label: Access Log Path
+      default: (() => {const p=$(__parent__)||{}; return
+        (p.stack||p.profile_type)==='openresty'?'/opt/openresty/logs/access.log':'/opt/nginx/logs/access.log';})()
+      evalDefault: true
+      help: Nginx default /opt/nginx/logs/access.log. OpenResty new build default
+        /opt/openresty/logs/access.log. For existing custom configurations use
+        the actual access log path.
+      required: true
+      dependencies: []
+    - name: log_format
+      type: text
+      label: Log Format
+      default: bootstrap_monitor
+      required: true
+      dependencies: []
+- name: SRVB-SD-V3-HAProxy-URI-ReviewCopy-V40Smart-V457-V45827
+  type: subform
+  description: One HAProxy URI log monitor entry.
+  fields:
+    - name: uri_name
+      type: text
+      label: URI Name
+      required: true
+      dependencies: []
+    - name: haproxy_log_file_path
+      type: text
+      label: HAProxy Log Path
+      help: Absolute log file path; canonical rsyslog output is
+        /var/log/haproxy/haproxy.log. Existing custom files may be specified
+        explicitly.
+      default: /var/log/haproxy/haproxy.log
+      required: true
+      dependencies: []
+    - name: log_format
+      type: text
+      label: Log Format
+      default: custom
+      required: true
+      dependencies: []
+- name: SRVB-REVIEW-Zabbix-Profile-V40Smart-V457-V45827
+  type: subform
+  fields:
+    - name: profile_name
+      type: text
+      label: Profile Name
+      required: true
+      dependencies: []
+    - name: profile_type
+      type: enum
+      label: Profile Type
+      values:
+        - nginx
+        - haproxy
+        - openresty
+        - shared
+      required: true
+      dependencies: []
+    - name: target_ips
+      type: yaml
+      label: Target IPs
+      default: []
+      required: true
+      dependencies: []
+    - name: zabbix_add
+      type: enum
+      label: Zabbix Add
+      values:
+        - yes
+        - no
+      required: true
+      dependencies: []
+    - name: zabbix_port
+      type: number
+      label: Zabbix Agent Listen Port
+      default: 10052
+      dependencies: []
+    - name: socket_scripts
+      type: list
+      label: Socket Scripts
+      help: Add or edit socket monitoring checks as individual rows. Each row defines
+        an item key, host, and TCP port.
+      default: []
+      subform: SRVB-SD-V3-Socket-Item-ReviewCopy-V40Smart-V457-V45827
+      columns:
+        - name
+        - host
+        - port
+      dependencies: []
+    - name: nginx_uri_mon_raw
+      type: list
+      label: NGINX / OpenResty URI Monitoring
+      help: Add or edit URI monitor entries as individual rows. Each row contains the
+        URI name, access log path, and log format.
+      default: []
+      subform: SRVB-SD-V3-Nginx-URI-ReviewCopy-V40Smart-V457-V45827
+      columns:
+        - uri_name
+        - nginx_log_file_path
+        - log_format
+      dependencies: []
+    - name: haproxy_uri_mon_raw
+      type: list
+      label: HAProxy URI Monitoring
+      help: Add or edit HAProxy URI monitor entries as individual rows. Each row
+        contains the URI name, HAProxy log path, and log format.
+      default: []
+      subform: SRVB-SD-V3-HAProxy-URI-ReviewCopy-V40Smart-V457-V45827
+      columns:
+        - uri_name
+        - haproxy_log_file_path
+        - log_format
+      dependencies: []
+- name: SRVB-REVIEW-LVM-Profile-V40Smart-V457-V45827
+  type: subform
+  fields:
+    - name: profile_name
+      type: text
+      label: Profile Name
+      required: true
+      dependencies: []
+    - name: target_ips
+      type: textarea
+      label: Target IPs
+      default: ""
+      required: true
+      help: Enter one IP per line, or separate addresses with commas or spaces. Reuse
+        an IP in another row to add an additional compatible VG or LV.
+      dependencies: []
+    - name: disk
+      type: text
+      label: Disk
+      required: false
+      dependencies: []
+    - name: vg_name
+      type: text
+      label: VG Name
+      required: false
+      dependencies: []
+    - name: lv_name
+      type: text
+      label: LV Name
+      required: false
+      dependencies: []
+    - name: lv_size
+      type: text
+      label: LV Size
+      default: 100%FREE
+      required: false
+      help: Required for single-VG rows. Use an absolute size (e.g. 200G) or 100%FREE
+        once, as the last LV in a VG.
+      dependencies: []
+    - name: mount_point
+      type: text
+      label: Mount Point
+      required: false
+      help: Enter a dedicated absolute path such as /data or /var/lib/rancher. Root
+        (/) and system paths are not supported.
+      dependencies: []
+    - name: fs_type
+      type: enum
+      label: Filesystem
+      values:
+        - ext4
+        - xfs
+      required: false
+      dependencies: []
+    - name: volume_groups
+      type: text
+      label: Volume Groups (multi-VG/LV)
+      default: "[]"
+      required: false
+      help: Optional advanced JSON array of VG objects. For multiple VGs or LVs, you
+        can instead add compatible rows with the same target IPs. Leave [] for
+        single VG fields.
+      dependencies: []
+  description: Storage Profile/Plan. Use volume_groups for multiple VG/LV
+    definitions; legacy single VG fields remain supported.
+- name: SRVB-V40-Topology-V455-V45827
+  type: subform
+  description: Configure the project, server groups, and connection policy.
+  fields:
+    - name: intro
+      type: html
+      expression: "'<div><h4>Getting started</h4><p>Add target IP addresses and select
+        a stack. Installation operations, hostnames, and default values are
+        generated automatically. Choose the required capabilities; detailed
+        settings can be reviewed and edited in the Review step.</p></div>'"
+      output: false
+      dependencies: []
+    - name: project_name
+      type: text
+      label: Project Name
+      required: true
+      help: Lowercase DNS label, used for the Project Host Group and RKE2 cluster.
+      output: false
+      dependencies: []
+      default: ""
+    - name: lb_cardinality_valid
+      type: expression
+      label: LB cardinality validation
+      expression: (() => { const groups=$(server_groups)||[]; const
+        norm=v=>String(v||'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).trim();
+        const all=[]; for(const g of groups){const
+        rows=Array.isArray(g.target_ips)?g.target_ips:[]; const
+        ips=rows.map(r=>norm(r.target_ip));
+        if(!ips.length||ips.some(ip=>!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)||ip.split('.').some(n=>Number(n)>255)))return
+        false; all.push(...ips); const
+        ka=g.ha_pair===true?g.keepalived_enabled!==false:g.keepalived_enabled===true;
+        const
+        ls=g.ha_pair===true?g.lsyncd_enabled!==false:g.lsyncd_enabled===true;
+        if(['nginx','openresty','haproxy'].includes(g.stack)&&(ka||ls)){if(ips.length!==2)return
+        false;
+        if(ka&&(!norm(g.keepalived_vip)||ips.includes(norm(g.keepalived_vip))))return
+        false;}} return all.length===new Set(all).size; })()
+      runLocal: true
+      output: false
+      dependencies: []
+    - name: server_groups
+      type: list
+      label: Server Groups
+      subform: SRVB-SD-V3-Group-Item-ReviewCopy-V40Smart-V457-V45827
+      required: true
+      default: []
+      columns:
+        - target_ips
+        - stack
+        - stack_install
+        - lvm_enabled
+      showLoadButton: true
+      help: Add a server group for each stack or policy. Enter one or more target IP
+        addresses and an optional hostname for each target. No sample servers
+        are preloaded.
+      validIf:
+        field: lb_cardinality_valid
+        description: Every group requires valid unique IPv4 targets; HA requires exactly
+          two targets and a distinct VIP.
+      output: true
+      dependencies: []
+    - name: rke2_master01_ip
+      type: local_out
+      label: RKE2 Master01 IP (internal)
+      expression: (() => {const
+        norm=v=>String(v||'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).trim();return
+        ($(server_groups)||[]).filter(g=>g.stack==='K8S-Masters').flatMap(g=>g.target_ips||[]).map(r=>norm(r.target_ip)).filter(Boolean)[0]||'';})()
+      runLocal: true
+      ignoreIncomplete: true
+      output: true
+      hide: true
+      dependencies: []
+    - name: run_ntp_update
+      type: local_out
+      label: Run ntp-update
+      expression: ($(server_groups) || []).some(g => g.do_ntp_update === true)
+      output: true
+      hide: true
+      dependencies: []
+    - name: ntp_update_targets
+      type: local_out
+      label: ntp-update Targets
+      expression: ([...new Set((($(server_groups) || []).filter(g => g.do_ntp_update
+        === true).flatMap(g => (g.target_ips || []).map(r => String(r.target_ip
+        || '').trim())).filter(Boolean)))]).join('\n')
+      output: true
+      hide: true
+      dependencies: []
+    - name: run_patch_management_agent
+      type: local_out
+      label: Run patch-management-agent
+      expression: ($(server_groups) || []).some(g => g.do_patch_management_agent === true)
+      output: true
+      hide: true
+      dependencies: []
+    - name: patch_management_agent_targets
+      type: local_out
+      label: patch-management-agent Targets
+      expression: ([...new Set((($(server_groups) || []).filter(g =>
+        g.do_patch_management_agent === true).flatMap(g => (g.target_ips ||
+        []).map(r => String(r.target_ip ||
+        '').trim())).filter(Boolean)))]).join('\n')
+      output: true
+      hide: true
+      dependencies: []
+    - name: run_splunk_universal_forwarder
+      type: local_out
+      label: Run splunk-universal-forwarder
+      expression: ($(server_groups) || []).some(g => g.do_splunk_universal_forwarder
+        === true)
+      output: true
+      hide: true
+      dependencies: []
+    - name: splunk_universal_forwarder_targets
+      type: local_out
+      label: splunk-universal-forwarder Targets
+      expression: ([...new Set((($(server_groups) || []).filter(g =>
+        g.do_splunk_universal_forwarder === true).flatMap(g => (g.target_ips ||
+        []).map(r => String(r.target_ip ||
+        '').trim())).filter(Boolean)))]).join('\n')
+      output: true
+      hide: true
+      dependencies: []
+    - name: run_tenable_agent
+      type: local_out
+      label: Run tenable-agent
+      expression: ($(server_groups) || []).some(g => g.do_tenable_agent === true)
+      output: true
+      hide: true
+      dependencies: []
+    - name: tenable_agent_targets
+      type: local_out
+      label: tenable-agent Targets
+      expression: ([...new Set((($(server_groups) || []).filter(g =>
+        g.do_tenable_agent === true).flatMap(g => (g.target_ips || []).map(r =>
+        String(r.target_ip || '').trim())).filter(Boolean)))]).join('\n')
+      output: true
+      hide: true
+      dependencies: []
+    - name: run_kasper_agent
+      type: local_out
+      label: Run kasper-agent
+      expression: ($(server_groups) || []).some(g => g.do_kasper_agent === true)
+      output: true
+      hide: true
+      dependencies: []
+    - name: kasper_agent_targets
+      type: local_out
+      label: kasper-agent Targets
+      expression: ([...new Set((($(server_groups) || []).filter(g => g.do_kasper_agent
+        === true).flatMap(g => (g.target_ips || []).map(r => String(r.target_ip
+        || '').trim())).filter(Boolean)))]).join('\n')
+      output: true
+      hide: true
+      dependencies: []
+    - name: ansible_user
+      type: text
+      label: Remote SSH Login User
+      help: Login account on target hosts. Use root when the AWX Machine Credential
+        public key is in /root/.ssh/authorized_keys (even if the credential is
+        named ansible).
+      default: root
+      required: true
+      output: false
+      dependencies: []
+    - name: privilege_mode
+      type: enum
+      label: Privilege Mode
+      help: direct_root logs in as root without sudo. sudo requires a non-root login
+        account and configured escalation.
+      values:
+        - direct_root
+        - sudo
+      default: direct_root
+      required: true
+      output: false
+      dependencies: []
+    - name: preflight
+      type: enum
+      label: Preflight
+      values:
+        - offline
+        - live
+      default: live
+      required: true
+      output: false
+      help: Live preflight checks target connectivity and system state. Offline
+        preflight is available for Plan mode only.
+      dependencies: []
+    - name: change_ticket
+      type: text
+      label: Change Ticket
+      required: false
+      output: false
+      dependencies: []
+      default: ""
+- name: SRVB-V40-Review-V455-V45827
+  type: subform
+  description: Review and edit the generated AWX request. Return to Topology to
+    change the source server groups.
+  fields:
+    - name: execution_mode
+      type: enum
+      label: Execution Mode
+      values:
+        - plan
+        - apply
+      default: plan
+      required: true
+      output: false
+      dependencies: []
+    - name: apply_ack
+      type: checkbox
+      label: I explicitly acknowledge Apply
+      default: false
+      output: false
+      dependencies: []
+    - name: bootstrap_request
+      type: local
+      label: Bootstrap request (internal compiler)
+      runLocal: true
+      expression: >
+        (() => {
+          const project = String($(__parent__.topology.project_name) || '').trim();
+          const groups = ($(__parent__.topology.server_groups) || []).map(g=>g.__output__||g);
+          const mode = groups.some(g=>g.group_operation==='extend') ? 'extend' : 'new';
+          const normalizeDigits=v=>String(v||'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+          const normalizeIp=v=>normalizeDigits(v).trim();
+          const isIpv4=ip=>{const p=ip.split('.'); return p.length===4 && p.every(x=>/^[0-9]{1,3}$/.test(x)&&Number(x)>=0&&Number(x)<=255);};
+          const requestedIps=[]; groups.forEach(g=>{const rows=Array.isArray(g.target_ips)?g.target_ips:[]; if(!rows.length)throw Error('Target group is empty'); rows.forEach(r=>requestedIps.push(normalizeIp(r.target_ip)));}); if (requestedIps.some(ip=>!isIpv4(ip))) throw Error('Every target IP must be a valid IPv4 address; Persian digits are normalized automatically'); if (requestedIps.length!==new Set(requestedIps).size) throw Error('Duplicate IP is not allowed anywhere in the request');
+
+          const target_servers = [], ha_groups = [], lvm_profiles = [], zabbix_profiles = [], vipIps = [];
+          const selected = new Set(), followups = new Set();
+          const stackOp = {haproxy:'install-haproxy', nginx:'install-nginx', openresty:'install-openresty', redis:'install-redis'};
+          const noteOps = {do_ntp_update:'ntp-update',do_patch_management_agent:'patch-management-agent',do_splunk_universal_forwarder:'splunk-universal-forwarder',do_tenable_agent:'tenable-agent',do_kasper_agent:'kasper-agent'};
+          let lbNumber = 0, lbHostNumber = 0, stackCounters = {};
+          for (let groupIndex=0; groupIndex<groups.length; groupIndex++) {
+            const group = groups[groupIndex], stack = group.stack || 'other-stack', op = group.group_operation || mode;
+            const stackLabel = stack==='other-stack' ? String(group.app_stack_name||'other-stack').trim() || 'other-stack' : stack;
+            const targetRows = group.target_ips || []; const ips = targetRows.map(n=>normalizeIp(n.target_ip)); const manuals = targetRows.map(n=>String(n.hostname||'').trim());
+            const isLb = ['haproxy','nginx','openresty'].includes(stack);
+            const keepalivedEnabled = group.ha_pair === true ? group.keepalived_enabled !== false : group.keepalived_enabled === true;
+            const lsyncdEnabled = group.ha_pair === true ? group.lsyncd_enabled !== false : group.lsyncd_enabled === true;
+            const pair = isLb && (keepalivedEnabled || lsyncdEnabled);
+            if (pair && ips.length !== 2) throw Error(`LB group ${groupIndex+1} requires exactly two IPs`);
+            let descriptionStack = stack, lbRole = '';
+            if (pair) {
+              lbNumber++;
+              const hint = String(group.ha_profile || '').toLowerCase();
+              let role = group.lb_name_role || 'other';
+              if (role === 'other') role = hint.includes('minio') ? 'minio' :
+                (hint.includes('backend') || hint.includes('internal') || hint.includes('haproxy')) ? 'backend' : 'publish';
+              lbRole = role; descriptionStack = `lb${String(lbNumber).padStart(2,'0')}-${role}`;
+              const vip = normalizeIp(group.keepalived_vip); if (keepalivedEnabled && (!isIpv4(vip) || requestedIps.includes(vip) || vipIps.includes(vip))) throw Error('Keepalived VIP must be a unique IPv4 address and cannot match any server IP'); if (keepalivedEnabled) vipIps.push(vip);
+              const vrid = Number(group.keepalived_virtual_router_id) || 121+lbNumber;
+              ha_groups.push({
+                group_name:String(group.ha_profile || `lb${String(lbNumber).padStart(2,'0')}`),
+                lb_type:stack,
+                master_ip:ips[0], backup_ip:ips[1],
+                keepalived_enabled:keepalivedEnabled,
+                lsyncd_enabled:lsyncdEnabled,
+                keepalived_vip:String(group.keepalived_vip || ''),
+                keepalived_vrid:vrid,keepalived_virtual_router_id:vrid,
+                keepalived_check_ports:(Array.isArray(group.keepalived_check_ports)?group.keepalived_check_ports:String(group.keepalived_check_ports || '').split(',')).map(Number).filter(n=>Number.isInteger(n)&&n>0),
+                lsyncd_custom_paths:group.lsyncd_paths||[]
+              });
+              if (keepalivedEnabled) selected.add('keepalived');
+              if (lsyncdEnabled) selected.add('lsyncd');
+            }
+            const roles=[];
+            
+            if (op==='new' && group.do_ad_realm_join!==false) roles.push('ad-realm-join');
+            if (group.do_update_sshconfig===true) roles.push('update-sshconfig');
+            if (group.stack_install!==false && stackOp[stack]) roles.push(stackOp[stack]); if (stack==='other-stack' && group.do_app_server===true) roles.push('app_server');
+            if (group.monitoring_enabled===true || group.zabbix_register===true)
+              roles.push(stack==='haproxy'?'zabbix-config-for-haproxy':(stack==='openresty'?'zabbix-config-for-openresty':(stack==='nginx'?'zabbix-config-for-nginx':'zabbix-config-base')));
+            if (group.lvm_enabled===true) {
+              roles.push('lvm');
+              const profile = (group.lvm_advanced===true && group.lvm_profile_override && group.lvm_profile_override!=='auto' ? group.lvm_profile_override : '') || (stack==='haproxy'?'haproxy-log':(['K8S-Masters','K8S-Workers'].includes(stack)?'rke2-storage': 'app-data'));
+              const lv = group.lvm_lv_name_override || (profile==='haproxy-log'?'haproxy-lv':profile==='rke2-storage'?'rke-lv':'opt-lv');
+              const mount = group.lvm_mount_point_override || (profile==='haproxy-log'?'/var/log/haproxy':profile==='rke2-storage'?'/var/lib/rancher':'/opt');
+              lvm_profiles.push({profile_name:`${profile}-${groupIndex+1}`,target_ips:ips,
+                disk:group.lvm_device||'',vg_name:group.lvm_vg_name_override||`vg-${project}`,
+                lv_name:lv,lv_size:group.lvm_lv_size_override||'100%FREE',mount_point:mount,
+                fs_type:group.lvm_advanced===true&&group.lvm_fs_type_override&&group.lvm_fs_type_override!=='auto'?group.lvm_fs_type_override:(stack==='minio'?'xfs':'ext4')});
+            }
+            if (group.monitoring_enabled===true || group.zabbix_register===true)
+              zabbix_profiles.push({profile_name:`${stackLabel}-${groupIndex+1}`,profile_type:stack==='haproxy'?'haproxy':(stack==='openresty'?'openresty':(stack==='nginx'?'nginx':'shared')),target_ips:ips,
+                zabbix_add:group.zabbix_add_override==='yes'?'yes':(group.zabbix_add_override==='no'?'no':(group.zabbix_register===false?'no':'yes')),zabbix_port:Number(group.zabbix_port)>0?Number(group.zabbix_port):10052,
+                socket_scripts:group.socket_scripts_list||[],
+                nginx_uri_mon_raw:group.nginx_uri_mon_parsed||[],
+                haproxy_uri_mon_raw:group.haproxy_uri_mon_parsed||[]});
+            for (const [field,op] of Object.entries(noteOps)) if(group[field]===true) followups.add(op);
+            for (let i=0;i<ips.length;i++) {
+              const ip=ips[i], manual=manuals[i]||'';
+              const generate = !manual;
+              const perHost=[...roles];
+              if (generate || manual) perHost.push('set-hostname');
+              if (generate&&!manual) perHost.push('generate-hostname');
+              const ordinal = (stackCounters[stack] = (stackCounters[stack] || 0) + 1);
+              const hostDescriptionStack = pair ? `lb${String(++lbHostNumber).padStart(2,'0')}-${lbRole}` : `${stackLabel}${String(ordinal).padStart(2,'0')}`;
+              const description=`Linux-DC-Ubuntu-${project}-${hostDescriptionStack}-${ip.split('.').slice(-2).join('-')}`;
+              const existing = target_servers.find(s=>s.target_ip===ip);
+              if (existing) { existing.server_roles=[...new Set(existing.server_roles.concat(perHost))]; if (manual) existing.user_defined_hostname=manual; if (['haproxy','nginx','openresty','other-stack'].includes(stack)) existing.server_description=description; } else target_servers.push({target_ip:ip,stack:stack,server_roles:perHost,server_description:description,user_defined_hostname:manual});
+              for (const role of perHost) if (!['master1','other-master','other-worker'].includes(role)) selected.add(role);
+            }
+          }
+          const zbxByIp={};
+          for (const profile of zabbix_profiles) for (const ip of (profile.target_ips||[])) { const old=zbxByIp[ip]; const priority=p=>['haproxy','nginx'].includes(p.profile_type)?3:(p.profile_type==='shared'?1:2); if (!old || priority(profile)>priority(old)) zbxByIp[ip]={...profile,target_ips:[ip]}; }
+          const zbxGrouped={};
+          for (const [ip,profile] of Object.entries(zbxByIp)) { const key=JSON.stringify({...profile,target_ips:[]}); if (!zbxGrouped[key]) zbxGrouped[key]={...profile,target_ips:[]}; zbxGrouped[key].target_ips.push(ip); }
+          const zabbixProfilesUnique=Object.values(zbxGrouped);
+          return {target_servers,servers:JSON.stringify(target_servers),zabbix_add:zabbix_profiles.some(p=>p.zabbix_add==='yes')?'yes':'no',selected_operations:[...selected],ha_groups,lvm_profiles,zabbix_profiles:zabbixProfilesUnique,
+            bootstrap_plan_only:true,run_server_bootstrap:true,followup_operations:[...followups]};
+        })()
+      output: false
+      hide: true
+    - name: target_servers
+      type: list
+      label: Target Servers
+      subform: SRVB-REVIEW-Target-Server-V40Smart-V457-V45827
+      runLocal: true
+      allowInsert: true
+      allowDelete: true
+      columns:
+        - target_ip
+        - server_roles
+        - server_description
+        - user_defined_hostname
+      output: false
+      expression: |-
+        (() => {
+          const compiled = ($(bootstrap_request) || {}).target_servers || [];
+          return compiled.map(t => ({
+            target_ip: String(t.target_ip || ''),
+            stack: String(t.stack || ''),
+            server_roles: Array.isArray(t.server_roles) ? t.server_roles : [],
+            server_description: String(t.server_description || ''),
+            user_defined_hostname: String(t.user_defined_hostname || '')
+          }));
+        })()
+      dependencies: []
+    - name: ha_groups
+      type: list
+      label: ha_groups
+      subform: SRVB-REVIEW-HA-Group-V40Smart-V457-V45827
+      runLocal: true
+      allowInsert: true
+      allowDelete: true
+      columns:
+        - group_name
+        - lb_type
+        - master_ip
+        - backup_ip
+        - keepalived_vip
+      output: true
+      dependencies: []
+      expression: ($(bootstrap_request)||{}).ha_groups||[]
+    - name: zabbix_profiles
+      type: list
+      label: zabbix_profiles
+      subform: SRVB-REVIEW-Zabbix-Profile-V40Smart-V457-V45827
+      runLocal: true
+      allowInsert: true
+      allowDelete: true
+      columns:
+        - profile_name
+        - profile_type
+        - zabbix_add
+        - zabbix_port
+      output: false
+      expression: ($(bootstrap_request)||{}).zabbix_profiles||[]
+      dependencies: []
+    - name: lvm_profiles
+      type: list
+      label: lvm_profiles
+      subform: SRVB-REVIEW-LVM-Profile-V40Smart-V457-V45827
+      runLocal: true
+      allowInsert: true
+      allowDelete: true
+      columns:
+        - profile_name
+        - target_ips
+        - disk
+        - vg_name
+        - lv_name
+        - lv_size
+        - mount_point
+        - fs_type
+      output: false
+      expression: (($(bootstrap_request)||{}).lvm_profiles||[]).map(p=>({...p,target_ips:(p.target_ips||[]).join('\n'),volume_groups:JSON.stringify(p.volume_groups||[])}))
+      dependencies: []
+    - name: workflow_plan
+      type: local_out
+      label: AWX Workflow Plan
+      expression: ({version:'2.2',entrypoint:'Server Bootstrap V2.1 Offline Plan
+        Lab',request_var:'request_v2',external_jobs:[{id:'app_server_future',template:'Server
+        Bootstrap App Server
+        Future',condition:"request_v2.targets.some(t=>(t.operations||[]).includes('app_server'))"},{id:'rke2_future',template:'Server
+        Bootstrap RKE2
+        Future',condition:"request_v2.targets.some(t=>(t.operations||[]).some(op=>op.includes('rke2')))"},{id:'followups_future',template:'Server
+        Bootstrap Followups
+        Future',condition:"(request_v2.followup_operations||[]).length>0"}]})
+      runLocal: true
+      output: true
+      ignoreIncomplete: true
+      dependencies: []
+    - name: request_compilation
+      type: local
+      label: Request compilation (internal)
+      expression: >
+        (() => { try { const request=(() => {
+         const rows=Array.isArray($(target_servers))?$(target_servers):[]; if(!rows.length)throw Error('At least one target is required');
+         const ha=Array.isArray($(ha_groups))?$(ha_groups):[];
+         const mon=Array.isArray($(zabbix_profiles))?$(zabbix_profiles):[];
+         const norm=v=>String(v||'').trim();
+         const ips=rows.map(t=>norm(t.target_ip));
+         if(ips.some(ip=>!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)||ip.split('.').some(n=>Number(n)>255)))throw Error('Target Servers: invalid or empty target IP');
+         if(new Set(ips).size!==ips.length)throw Error('Target Servers: duplicate target IP');
+         const vipSet=new Set();
+         for(const h of ha){
+           if(norm(h.master_ip)&&norm(h.master_ip)===norm(h.backup_ip))throw Error('HA Groups: master and backup IP must differ');
+           if(h.keepalived_enabled===true){const v=norm(h.keepalived_vip);if(!v||ips.includes(v)||vipSet.has(v))throw Error('HA Groups: missing, duplicate or conflicting VIP '+v);vipSet.add(v);}
+         }
+         const zips=new Set();
+         for(const p of mon)for(const ip of (Array.isArray(p.target_ips)?p.target_ips:[])){const v=norm(ip);if(v&&zips.has(v))throw Error('Zabbix Profiles: target belongs to more than one profile: '+v);if(v)zips.add(v);}
+
+         const parseArray=(v,label)=>{if(v===undefined||v===null||v==='')return []; const a=Array.isArray(v)?v:JSON.parse(v); if(!Array.isArray(a))throw Error(label+' must be an array'); return a;};
+         const cleanRows=(v,keys)=>parseArray(v,'Monitoring rows').map(raw=>{const p=raw.__output__||raw;return Object.fromEntries(keys.map(k=>[k,k==='port'?Number(p[k]):p[k]]));});
+         const sockets=v=>cleanRows(v,['name','host','port']);
+         const nginx=v=>cleanRows(v,['uri_name','nginx_log_file_path','log_format']);
+         const haproxy=v=>cleanRows(v,['uri_name','haproxy_log_file_path','log_format']).map(r=>{if(!(String(r.uri_name||'').trim()&&String(r.haproxy_log_file_path||'').startsWith('/')&&String(r.log_format||'').trim()))throw Error('HAProxy URI requires a name, absolute log path and log format.');return r;});
+         const storageRows=parseArray($(lvm_profiles),'Storage review');
+         const haByIp={}; ha.forEach(h=>{const id=String(h.group_name||h.id||'').trim(); if(!id)return; haByIp[String(h.master_ip)]={id,role:'master'}; haByIp[String(h.backup_ip)]={id,role:'backup'};});
+         const monByIp={}; mon.forEach(p=>{const id=String(p.profile_name||p.id||'').trim(); (Array.isArray(p.target_ips)?p.target_ips:[]).forEach(ip=>monByIp[String(ip)]={id,type:p.profile_type||'shared',agent:{port:Number(p.zabbix_port)||10052},zabbix_add:p.zabbix_add==='no'?'no':'yes',socket_checks:sockets(p.socket_scripts),nginx:{uri_checks:nginx(p.nginx_uri_mon_raw)},haproxy:{uri_checks:haproxy(p.haproxy_uri_mon_raw)}});});
+         const targets=rows.map(t=>{const ip=String(t.target_ip||'').trim(), x={target_ip:ip,hostname:t.user_defined_hostname?{mode:'manual',value:t.user_defined_hostname}:{mode:'generated'},operations:Array.isArray(t.server_roles)?t.server_roles:[],server_description:String(t.server_description||''),stack:t.stack}; if(haByIp[ip])x.topology={ha_group:haByIp[ip].id,ha_role:haByIp[ip].role}; if(monByIp[ip])x.profiles={monitoring:monByIp[ip].id}; return x;});
+         const topology={ha_groups:ha.map(h=>({id:String(h.group_name||h.id),service:String(h.lb_type||'nginx'),members:{master:String(h.master_ip),backup:String(h.backup_ip)},keepalived:h.keepalived_enabled===true?{enabled:true,vip:String(h.keepalived_vip||''),vrid:Number(h.keepalived_vrid||h.keepalived_virtual_router_id),check_ports:(Array.isArray(h.keepalived_check_ports)?h.keepalived_check_ports:String(h.keepalived_check_ports||'').split(',')).map(Number).filter(Boolean)}:{enabled:false},synchronization:{enabled:h.lsyncd_enabled===true,paths:parseArray(h.lsyncd_custom_paths,"Lsyncd paths").map(p=>String(typeof p==="string"?p:(p.__output__||p).path||"").trim()).filter(Boolean)}}))};
+         const profiles={monitoring:mon.map(p=>({id:String(p.profile_name),type:p.profile_type||'shared',agent:{port:Number(p.zabbix_port)||10052},zabbix_add:p.zabbix_add==='no'?'no':'yes',socket_checks:sockets(p.socket_scripts),nginx:{uri_checks:nginx(p.nginx_uri_mon_raw)},haproxy:{uri_checks:haproxy(p.haproxy_uri_mon_raw)}}))};
+         const storage_profiles=[], storage_plans=[], ids=new Set(), byHost=new Map(), profileSets=new Map();
+         const addressList=v=>{if(Array.isArray(v))return v; const text=String(v??'').trim(); if(!text)return []; if(text.startsWith('['))return parseArray(text,'Storage target IPs'); return text.split(/[\s,]+/).filter(Boolean);};
+         const check=(ok,message)=>{if(!ok)throw Error(message);};
+         const nameOk=v=>typeof v==='string'&&/^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,126}$/.test(v);
+         const validGroups=(groups,context)=>{
+           const vgs=new Set(), devices=new Set(), mounts=[];
+           check(groups.length,context+': Empty VG list');
+           for(const g of groups){
+             check(nameOk(g.vg_name)&&!vgs.has(g.vg_name),context+': Invalid or duplicate VG '+g.vg_name); vgs.add(g.vg_name);
+             check(Array.isArray(g.physical_volumes)&&g.physical_volumes.length&&Array.isArray(g.logical_volumes)&&g.logical_volumes.length,context+': Missing PV or LV for '+g.vg_name);
+             for(const d of g.physical_volumes){check(typeof d==='string'&&/^\/dev\/(?:[A-Za-z0-9_+.-]+\/)*[A-Za-z0-9_+.-]+$/.test(d)&&!d.split('/').some(x=>x==='.'||x==='..'),context+': Invalid PV '+d); check(!devices.has(d),context+': Disk '+d+' is already assigned to a VG'); devices.add(d);}
+             const lvNames=new Set();
+             for(let i=0;i<g.logical_volumes.length;i++){
+               const l=g.logical_volumes[i], n=l.lv_name, m=l.mount_point;
+               check(nameOk(n)&&!lvNames.has(n)&&!/^(snapshot|pvmove)|_(?:tdata|tmeta|pmspare|rimage|rmeta|mimage|mlog|vorigin|cdata|cmeta|corig|wcorig)/.test(n)&&(g.vg_name+'-'+n).replace(/-/g,'--').length<=127,context+': Invalid or duplicate LV '+n); lvNames.add(n);
+               check(typeof m==='string'&&/^\/[A-Za-z0-9_+.-]+(?:\/[A-Za-z0-9_+.-]+)*$/.test(m)&&!m.split('/').some(x=>x==='.'||x==='..')&&!['dev','proc','sys','run','etc','boot','bin','sbin','usr','lib','lib64'].includes(m.split('/')[1]),context+': Unsafe mount point '+m+' (root and system paths are not allowed)');
+               check(!mounts.some(x=>m===x||m.startsWith(x+'/')||x.startsWith(m+'/')),context+': Duplicate or nested mount point '+m); mounts.push(m);
+               check(['ext4','xfs'].includes(l.filesystem)&&(l.allow_extend===undefined||typeof l.allow_extend==='boolean'),context+': Invalid filesystem or allow_extend for '+n);
+               check(typeof l.size==='string'&&(l.size==='100%FREE'||/^[1-9][0-9]{0,14}[KMGTPE](?:i?B)?$/i.test(l.size)),context+': Invalid or missing LV size for '+n);
+               check(l.size!=='100%FREE'||i===g.logical_volumes.length-1,context+': 100%FREE must occur once, on the last LV of VG '+g.vg_name);
+             }
+           }
+         };
+         const copy=v=>JSON.parse(JSON.stringify(v));
+         const pvKey=pvs=>JSON.stringify([...pvs].sort());
+         const mergeGroups=(entries,ip)=>{
+           const groups=[];
+           for(const entry of entries)for(const g of entry.groups){
+             const existing=groups.find(x=>x.vg_name===g.vg_name);
+             if(!existing){groups.push(copy(g));continue;}
+             check(pvKey(existing.physical_volumes)===pvKey(g.physical_volumes),'Target '+ip+': VG '+g.vg_name+' has conflicting physical volumes');
+             existing.logical_volumes.push(...copy(g.logical_volumes));
+           }
+           validGroups(groups,'Target '+ip);
+           return groups;
+         };
+         const addProfile=(id,groups)=>{
+           const overrides=Object.fromEntries(groups.map(g=>[g.vg_name,{physical_volumes:g.physical_volumes}]));
+           storage_profiles.push({id,volume_groups:groups.map(({physical_volumes,...g})=>g)});
+           return {id,overrides:{volume_groups:overrides}};
+         };
+         for(const p of storageRows){
+           const id=String(p.profile_name||'').trim(); check(id&&!ids.has(id),'Duplicate or empty storage profile: '+id); ids.add(id);
+           const ips=addressList(p.target_ips); check(ips.length,'Storage profile '+id+' requires target IPs');
+           let groups=parseArray(p.volume_groups,'Volume groups');
+           if(!groups.length)groups=[{vg_name:p.vg_name,physical_volumes:String(p.disk||'').split(/[\s,]+/).filter(Boolean),logical_volumes:[{lv_name:p.lv_name,size:p.lv_size,filesystem:p.fs_type,mount_point:p.mount_point}]}];
+           validGroups(groups,'Profile '+id);
+           const entry={id,groups,profile:addProfile(id,groups)};
+           const rowIps=new Set();
+           for(const raw of ips){
+             check(typeof raw==='string','Storage target IP must be a string');
+             const ip=raw.replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).trim();
+             check(/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)&&!ip.split('.').some(n=>Number(n)>255),'Invalid storage target IP: '+ip);
+             check(!rowIps.has(ip),'Duplicate IP '+ip+' within profile '+id); rowIps.add(ip);
+             const t=targets.find(t=>t.target_ip===ip); check(t&&t.operations.includes('lvm'),'Unknown or non-LVM storage target: '+ip);
+             if(!byHost.has(ip))byHost.set(ip,[]); byHost.get(ip).push(entry);
+           }
+         }
+         for(const t of targets)if(t.operations.includes('lvm'))check(byHost.has(t.target_ip),'Missing storage plan: '+t.target_ip);
+         for(const [ip,entries] of byHost){
+           let profile=entries[0].profile;
+           if(entries.length>1){
+             const groups=mergeGroups(entries,ip), key=JSON.stringify(entries.map(e=>e.id));
+             if(!profileSets.has(key)){
+               const base='combined-'+entries.map(e=>e.id).join('-'); let id=base, n=2; while(ids.has(id))id=base+'-'+n++;
+               ids.add(id); profileSets.set(key,addProfile(id,groups));
+             }
+             profile=profileSets.get(key);
+           }
+           storage_plans.push({target_ip:ip,profile:profile.id,overrides:profile.overrides});
+         }
+         const login=String($(__parent__.topology.ansible_user)||'root').trim(), privilege=String($(__parent__.topology.privilege_mode)||'direct_root');
+         check((login==='root'&&privilege==='direct_root')||(/^[a-z_][a-z0-9_-]{0,31}$/.test(login)&&login!=='root'&&privilege==='sudo'),'Remote SSH login must be root for direct_root, or a non-root login for sudo.');
+         check(String($(__user__.username)||'').trim(),'Authenticated AnsibleForms user is missing.');
+         return {api_version:'2.0',request:{project_name:String($(__parent__.topology.project_name)||''),execution_mode:String($(execution_mode)||'plan'),preflight:String($(__parent__.topology.preflight)||'offline'),requested_by:String($(__user__.username)||'').trim(),change_ticket:String($(__parent__.topology.change_ticket)||'')},connection:{ansible_user:login,privilege_mode:privilege},targets,topology,profiles,storage_profiles,storage_plans,security:{apply_acknowledgement:Boolean($(apply_ack)),lvm_wipe_acknowledgement:false,sshconfig_acknowledgement:targets.some(t=>t.operations.includes('update-sshconfig'))},operations_policy:{fail_on_unassigned_operation:true,fail_on_partial_execution:true}};
+        })(); const apply=request.request.execution_mode==='apply';
+
+        const error=apply&&request.request.preflight!=='live'?'Apply requires
+        Live preflight. Return to Topology and select
+        live.':apply&&!request.security.apply_acknowledgement?'Apply requires
+        acknowledgement. Enable I explicitly acknowledge Apply.':'';
+
+        return {request,ready:!error,error}; } catch(e) { return
+        {request:null,ready:false,error:String(e.message||e)}; } })()
+      output: false
+      runLocal: true
+      dependencies: []
+    - name: request_validation_status
+      type: expression
+      label: Request validation status
+      expression: "(() => { const result=$(request_compilation)||{}; return
+        result.ready===true ? 'Request is valid and ready to submit' :
+        (result.error || 'Waiting for Review validation'); })()"
+      runLocal: true
+      output: false
+      dependencies: []
+    - name: request_v2
+      type: expression
+      label: Request V2 (HA + Monitoring + Storage assignments)
+      expression: ($(request_compilation)||{}).request || null
+      runLocal: true
+      output: true
+      dependencies: []
+    - name: request_ready
+      type: expression
+      label: Request Ready
+      expression: ($(request_compilation)||{}).ready === true
+      runLocal: true
+      output: false
+      dependencies: []
+    - name: confirm_review
+      type: checkbox
+      label: I reviewed the generated request
+      default: false
+      output: false
+      validIf:
+        field: request_ready
+        description: Resolve the error shown in Request validation status before continuing.
+      dependencies: []
+      required: true
+- name: SRVB-V457-RKE2-Workflow-Options-V45827
+  type: subform
+  description: Select RKE2 AWX job tags and review automatically populated node
+    addresses. RKE2 variables are independent of Request V2.
+  fields:
+    - name: rke2_operations
+      type: enum
+      label: RKE2 Operations (AWX Job Tags)
+      values:
+        - new-cluster
+        - add-node
+        - add_to_argocd
+        - add_cluster_apps
+        - add_to_rancher
+      multiple: true
+      required: true
+      default: []
+      output: true
+      help: Select at least one RKE2 operation. Add Node requires at least one
+        additional master or worker IP. Selected values are passed as
+        rke2_operations to AWX.
+    - name: run_rke2_provision
+      type: local_out
+      label: Run RKE2 Provision
+      expression: (($(rke2_operations) || []).length > 0)
+      output: true
+      hide: true
+    - name: rke2_cluster_name
+      type: expression
+      label: RKE2 Cluster Name
+      runLocal: true
+      editable: false
+      required: true
+      output: true
+      expression: String($(__parent__.topology.project_name) || '')
+    - name: master01_seed
+      type: local
+      expression: (() => {const
+        norm=v=>String(v||'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).trim();return
+        ($(__parent__.topology.server_groups)||[]).filter(g=>g.stack==='K8S-Masters').flatMap(g=>g.target_ips||[]).map(r=>norm(r.target_ip)).filter(Boolean)[0]||'';})()
+      output: false
+      hide: true
+    - name: master01_ip
+      type: text
+      label: Master01 IP
+      required: true
+      output: true
+      default: $(master01_seed)
+      regex:
+        expression: ^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$
+        description: Master01 IP must be a valid IPv4 address.
+      help: Automatically populated from the first K8S-Masters target. Editable;
+        changing the master targets in Topology recalculates the initial value.
+    - name: other_master_ip_items
+      type: list
+      label: Other Master IPs
+      subform: SRVB-V458-RKE2-Other-Master-Item-V45827
+      columns:
+        - master-ip-item
+      runLocal: true
+      expression: >-
+        (() => {
+          const groups = ($(__parent__.topology.server_groups) || []);
+          const ips = groups
+            .filter(g => g.stack === 'K8S-Masters')
+            .flatMap(g => (g.target_ips || []).map(row => (v=>String(v||'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).trim())(row.target_ip)))
+            .filter(Boolean);
+          return ips.slice(1).map(ip => ({ 'master-ip-item': ip }));
+        })()
+      output: false
+    - name: other_master_ips
+      type: local_out
+      label: Other Master IPs
+      expression: |-
+        (($(other_master_ip_items) || []))
+          .map(item => item['master-ip-item'])
+          .filter(Boolean)
+          .join('\n')
+      output: true
+      hide: true
+    - name: worker_ip_items
+      type: list
+      label: Enter Other Worker IPs
+      subform: SRVB-V458-RKE2-Other-Worker-Item-V45827
+      columns:
+        - worker-ip-item
+      runLocal: true
+      expression: >-
+        (() => {
+          const groups = ($(__parent__.topology.server_groups) || []);
+          return groups
+            .filter(g => g.stack === 'K8S-Workers')
+            .flatMap(g => (g.target_ips || []).map(row => (v=>String(v||'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).trim())(row.target_ip)))
+            .filter(Boolean)
+            .map(ip => ({ 'worker-ip-item': ip }));
+        })()
+      output: false
+    - name: worker_ips
+      type: local_out
+      label: Worker IPs
+      expression: |-
+        (($(worker_ip_items) || []))
+          .map(item => item['worker-ip-item'])
+          .filter(Boolean)
+          .join('\n')
+      output: true
+      hide: true
+    - name: rke2_add_node_valid
+      type: local
+      label: Add Node validation (internal)
+      expression: >-
+        (() => {
+          const ops=$(rke2_operations)||[];
+          if(!Array.isArray(ops)||!ops.length)return false;
+          if(!ops.includes('add-node'))return true;
+          const valid=ip=>typeof ip==='string'&&/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$/.test(ip.trim());
+          const masters=($(other_master_ip_items)||[]).map(r=>r['master-ip-item']);
+          const workers=($(worker_ip_items)||[]).map(r=>r['worker-ip-item']);
+          return [...masters,...workers].some(valid);
+        })()
+      output: false
+      hide: true
+    - name: rke2_selection_status
+      type: expression
+      label: RKE2 operation validation
+      expression: >-
+        (() => {
+          const ops=$(rke2_operations)||[];
+          if(!ops.length)return 'Select at least one RKE2 operation.';
+          if(!$(rke2_add_node_valid))return 'Add Node requires at least one valid IP in Other Master IPs or Other Worker IPs.';
+          return 'RKE2 operation selection is valid.';
+        })()
+      runLocal: true
+      output: false
+      required: true
+      validIf:
+        field: rke2_add_node_valid
+        description: Select at least one operation. For Add Node, enter at least one
+          additional master or worker IP.
+    - name: rke2_version
+      type: enum
+      label: RKE2 Version
+      values:
+        - v1.34.12+rke2r1
+      default: v1.34.12+rke2r1
+      required: true
+      output: true
+    - name: rke2_worker_batch
+      type: enum
+      label: Worker Installation Batch
+      values:
+        - "1"
+        - 25%
+        - 50%
+        - 100%
+      default: 50%
+      required: true
+      output: true
+    - name: rke2_dynamic_tags
+      type: local_out
+      label: RKE2 AWX Tags
+      expression: ($(rke2_operations) || []).join(',')
+      output: true
+      hide: true
+- name: SRVB-V458-RKE2-Other-Master-Item-V45827
+  type: subform
+  description: Edit a master ip address. Values are initially populated from the
+    selected Kubernetes stack and can be changed.
+  fields:
+    - name: master-ip-item
+      type: text
+      label: Master IP
+      required: true
+      dependencies: []
+- name: SRVB-V458-RKE2-Other-Worker-Item-V45827
+  type: subform
+  description: Edit a worker ip address. Values are initially populated from the
+    selected Kubernetes stack and can be changed.
+  fields:
+    - name: worker-ip-item
+      type: text
+      label: Worker IP
+      required: true
+      dependencies: []

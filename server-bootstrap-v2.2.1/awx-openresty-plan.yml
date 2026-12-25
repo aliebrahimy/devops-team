@@ -1,0 +1,79 @@
+request_v2:
+  api_version: '2.0'
+  connection:
+    ansible_user: root
+    privilege_mode: direct_root
+  profiles:
+    monitoring:
+    - agent:
+        port: 10052
+      id: web-monitoring
+      socket_checks:
+      - host: 127.0.0.1
+        name: http
+        port: 8080
+      type: openresty
+      openresty:
+        uri_checks: []
+      zabbix_add: 'yes'
+  request:
+    change_ticket: ''
+    execution_mode: plan
+    project_name: lab-web
+    requested_by: awx-user
+    preflight: offline
+  security:
+    apply_acknowledgement: false
+    lvm_wipe_acknowledgement: false
+    sshconfig_acknowledgement: false
+  storage_plans: []
+  storage_profiles: []
+  targets:
+  - hostname:
+      mode: manual
+      value: web01
+    operations:
+    - install-openresty
+    - zabbix-config-for-openresty
+    profiles:
+      monitoring: web-monitoring
+    server_description: Lab WEB master
+    stack: openresty
+    target_ip: 192.0.2.11
+    topology:
+      ha_group: web-ha-01
+      ha_role: master
+  - hostname:
+      mode: manual
+      value: web02
+    operations:
+    - install-openresty
+    - zabbix-config-for-openresty
+    profiles:
+      monitoring: web-monitoring
+    server_description: Lab WEB backup
+    stack: openresty
+    target_ip: 192.0.2.12
+    topology:
+      ha_group: web-ha-01
+      ha_role: backup
+  topology:
+    ha_groups:
+    - id: web-ha-01
+      keepalived:
+        check_ports:
+        - 8080
+        enabled: true
+        vip: 192.0.2.10
+        vrid: 51
+      members:
+        backup: 192.0.2.12
+        master: 192.0.2.11
+      service: openresty
+      synchronization:
+        enabled: true
+        paths:
+        - /usr/local/openresty/nginx/conf/
+  operations_policy:
+    fail_on_unassigned_operation: true
+    fail_on_partial_execution: true

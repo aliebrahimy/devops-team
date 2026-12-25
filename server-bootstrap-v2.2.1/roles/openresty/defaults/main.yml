@@ -1,0 +1,47 @@
+---
+openresty_version: "1.31.1.1"
+openresty_prefix: /usr/local/openresty
+openresty_source_archive: "openresty-{{ openresty_version }}.tar.gz"
+openresty_build_dir: /opt/openresty-build
+openresty_log_dir: "{{ (srvb_paths | default({})).get('openresty', {}).get('log_dir', '/opt/openresty/logs') }}"
+openresty_manage_config: false
+openresty_listen_port: 8080
+openresty_build_jobs: 2
+# Dependencies are installed from a prepared local repo or local package cache only.
+openresty_install_offline_dependencies: false
+openresty_offline_repo_id: openresty-airgap
+openresty_offline_repo_url: "file:///opt/openresty-build/packages"
+openresty_debian_package_dir: "{{ openresty_build_dir }}/packages"
+openresty_arch_package_dir: "{{ openresty_build_dir }}/packages"
+openresty_configure_flags:
+  - --with-pcre-jit
+  - --with-threads
+  - --with-http_ssl_module
+  - --with-http_realip_module
+  - --with-http_stub_status_module
+  - --with-http_v2_module
+  - --with-http_gzip_static_module
+  - --with-file-aio
+  - --with-http_image_filter_module
+  - --with-stream
+  - --with-stream_ssl_module
+  - --with-stream_ssl_preread_module
+
+# Install missing build prerequisites from repositories already configured on targets.
+# On RedHat, optionally restrict to these internal repository IDs.
+# On Debian/Ubuntu, configure internal-only APT sources on the managed host.
+openresty_install_repo_dependencies: true
+openresty_repo_ids: []
+openresty_repo_packages:
+  RedHat: [gcc, make, tar, gzip, perl, openssl-devel, zlib-devel, pcre-devel, gd-devel]
+  Debian: [build-essential, gcc, make, tar, gzip, perl, libssl-dev, zlib1g-dev, libpcre3-dev, libgd-dev]
+  Suse: [gcc, make, tar, gzip, perl, libopenssl-devel, zlib-devel, pcre-devel, gd-devel]
+  Archlinux: [gcc, make, tar, gzip, perl, openssl, zlib, pcre, gd]
+
+# Ensure bundled lua-resty-core is present and accessible to the nginx worker.
+# Change this if nginx.conf uses a different `user` directive.
+openresty_verify_lua_balancer: true
+openresty_lua_worker_user: nobody
+
+# Only used with openresty_manage_config enabled.
+openresty_stub_status_enabled: true

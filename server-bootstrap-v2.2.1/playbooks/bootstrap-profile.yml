@@ -1,0 +1,268 @@
+---
+- name: Track set-hostname
+  when: "'set-hostname' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'set-hostname': {'status':'RUNNING'}}) }}"
+    - name: Execute set-hostname
+      ansible.builtin.include_role:
+        name: set-hostname
+      vars: {}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'set-hostname': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'set-hostname': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track ad-realm-join
+  when: "'ad-realm-join' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'ad-realm-join': {'status':'RUNNING'}}) }}"
+    - name: Execute ad-realm-join
+      ansible.builtin.include_role:
+        name: ad-realm-join
+      vars: {}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'ad-realm-join': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'ad-realm-join': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track lvm
+  when: "'lvm' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'lvm': {'status':'RUNNING'}}) }}"
+    - name: Execute lvm
+      ansible.builtin.include_role:
+        name: lvm
+      vars:
+        lvm_plan: "{{ row.storage }}"
+        lvm_preflight: "{{ storage_probe }}"
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'lvm': {'status':'SUCCESS', 'changed': (vg_updates.changed or lv_updates.changed
+          or fs_updates.changed or mount_updates.changed)}}) }}
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'lvm': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track nginx
+  when: "'install-nginx' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-nginx': {'status':'RUNNING'}}) }}"
+    - name: Execute nginx
+      ansible.builtin.include_role:
+        name: nginx
+      vars: {}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-nginx': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'install-nginx': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track openresty
+  when: "'install-openresty' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-openresty': {'status':'RUNNING'}}) }}"
+    - name: Execute openresty
+      ansible.builtin.include_role:
+        name: openresty
+      vars: {}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-openresty': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'install-openresty': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track haproxy
+  when: "'install-haproxy' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-haproxy': {'status':'RUNNING'}}) }}"
+    - name: Execute haproxy
+      ansible.builtin.include_role:
+        name: haproxy
+      vars: {}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-haproxy': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'install-haproxy': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track redis
+  when: "'install-redis' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-redis': {'status':'RUNNING'}}) }}"
+    - name: Execute redis
+      ansible.builtin.include_role:
+        name: redis
+      vars: {}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'install-redis': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'install-redis': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track app-server
+  when: "'app_server' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'app_server': {'status':'RUNNING'}}) }}"
+    - name: Execute app-server
+      ansible.builtin.include_role:
+        name: app-server
+      vars: {}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'app_server': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'app_server': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track keepalived
+  when: "'keepalived' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'keepalived': {'status':'RUNNING'}}) }}"
+    - name: Execute keepalived
+      ansible.builtin.include_role:
+        name: keepalived
+      vars:
+        srvb_keepalived_vip: >-
+          {{ srvb_ha_group.keepalived_vip
+             | default(srvb_ha_group.vip | default(''))
+             | regex_replace('/[0-9]+$', '') }}
+        srvb_keepalived_vip_prefix: >-
+          {{ srvb_ha_group.keepalived_prefix
+             | default((srvb_ha_group.keepalived_vip
+               | default(srvb_ha_group.vip | default(''))
+               | regex_search('/([0-9]+)$')) | default('', true), true)
+             | regex_replace('^/', '') }}
+        srvb_keepalived_lb1_ip: >-
+          {{ srvb_ha_group.master_ip
+             | default(srvb_ha_group.master_ip_address | default('')) }}
+        srvb_keepalived_lb2_ip: >-
+          {{ srvb_ha_group.backup_ip
+             | default(srvb_ha_group.backup_ip_address | default('')) }}
+        srvb_keepalived_master_ip: >-
+          {{ srvb_ha_group.master_ip
+             | default(srvb_ha_group.master_ip_address | default('')) }}
+        srvb_keepalived_virtual_router_id: >-
+          {{ srvb_ha_group.keepalived_vrid
+             | default(srvb_ha_group.keepalived_virtual_router_id
+             | default(srvb_ha_group.virtual_router_id | default(0))) }}
+        srvb_keepalived_check_ports: >-
+          {{ srvb_ha_group.keepalived_check_ports
+             | default(srvb_ha_group.check_ports | default([])) }}
+        srvb_keepalived_lb_type: >-
+          {{ srvb_ha_group.lb_type
+             | default(srvb_ha_group.load_balancer | default('')) }}
+        srvb_keepalived_instance_name: >-
+          {{ 'ha-' ~ (srvb_ha_group.group_name
+             | default('group')
+             | regex_replace('[^A-Za-z0-9_]', '_')) }}
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'keepalived': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'keepalived': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track lsyncd
+  when: "'lsyncd' in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'lsyncd': {'status':'RUNNING'}}) }}"
+    - name: Require a healthy backup
+      ansible.builtin.assert:
+        that:
+          - not (hostvars['srvb_' ~ (row.ha.backup_ip | replace('.','_'))].stopped | default(true))
+    - name: Execute lsyncd
+      ansible.builtin.include_role:
+        name: lsyncd
+      vars:
+        lsyncd_backup_inventory: "{{ 'srvb_' ~ (row.ha.backup_ip | replace('.', '_')) }}"
+        lsyncd_master_ip: "{{ srvb_ha_group.master_ip | default(srvb_ha_group.master_ip_address | default('')) }}"
+        lsyncd_backup_ip: "{{ srvb_ha_group.backup_ip | default(srvb_ha_group.backup_ip_address | default('')) }}"
+        lsyncd_lb_type: "{{ srvb_ha_group.lb_type | default(srvb_ha_group.load_balancer | default('')) }}"
+        lsyncd_custom_paths: "{{ srvb_ha_group.lsyncd_custom_paths | default(srvb_ha_group.custom_paths | default([]))\
+          \ }}"
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: "{{ operation_log | combine({'lsyncd': {'status':'SUCCESS'}}) }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({'lsyncd': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
+          | default('unknown')))}}) }}
+        stopped: true
+- name: Track zabbix
+  when: "(row.ops | select('match','^zabbix-') | first | default('none')) in row.ops and not stopped"
+  block:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({(row.ops | select('match','^zabbix-') | first | default('none')): {'status':'RUNNING'}})
+          }}
+    - name: Execute zabbix
+      ansible.builtin.include_role:
+        name: zabbix
+      vars:
+        ssl_check_host: "{{ srvb_zabbix_profile.ssl_check_host | default('localhost') }}"
+        ssl_check_port: "{{ srvb_zabbix_profile.ssl_check_port | default(443) }}"
+        zabbix_key: "{{ srvb_zabbix_profile.zabbix_key | default('ssl_date1') }}"
+        selected_template: "{{ srvb_host_ops | select('match','^zabbix-') | first }}"
+        srvb_profile_zabbix_add: "{{ srvb_zabbix_profile.zabbix_add | default('yes') }}"
+        zabbix_listen_port: "{{ srvb_zabbix_profile.zabbix_port | default(srvb_zabbix_profile.zabbix_listen_port | default(10052))\
+          \ }}"
+        socket_scripts_list: "{{ srvb_zabbix_profile.socket_scripts | default(srvb_zabbix_profile.socket_scripts_list\
+          \ | default([])) }}"
+        raw_socket_scripts: "{{ srvb_zabbix_profile.raw_socket_scripts | default('[]') }}"
+        stack: "{{ srvb_stack | default('') }}"
+        project_name: "{{ hostvars['localhost'].sb.audit.project }}"
+        nginx_uri_mon_raw: >-
+          {{ srvb_zabbix_profile.openresty_uri_mon_raw | default([]) if 'zabbix-config-for-openresty' in srvb_host_ops
+          else srvb_zabbix_profile.nginx_uri_mon_raw | default(srvb_zabbix_profile.nginx_uri_monitoring | default('[]'))
+          }}
+        haproxy_uri_mon_raw: "{{ srvb_zabbix_profile.haproxy_uri_mon_raw | default(srvb_zabbix_profile.haproxy_uri_monitoring\
+          \ | default('[]')) }}"
+    - ansible.builtin.meta: flush_handlers
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({(row.ops | select('match','^zabbix-') | first | default('none')): {'status':'SUCCESS'}})
+          }}
+  rescue:
+    - ansible.builtin.set_fact:
+        operation_log: >-
+          {{ operation_log | combine({(row.ops | select('match','^zabbix-') | first | default('none')): {'status':'FAILED',
+          'error': ('Failed task: ' ~ (ansible_failed_task.name | default('unknown')))}}) }}
+        stopped: true

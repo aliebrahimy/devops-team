@@ -1,0 +1,19 @@
+---
+# Common role defaults. Existing deployment paths remain unchanged.
+script_base_path: /etc/zabbix/scripts
+zabbix_listen_port: 10052
+# Sender talks to proxy trapper; independent of Agent2 ListenPort.
+# Keep the deployed sender port 10053 unless explicitly configured.
+zabbix_sender_port: "{{ lookup('env', 'ZABBIX_SENDER_PORT') | default('10053', true) | int }}"
+haproxy_log_path: "{{ (haproxy_log_dir | default((srvb_paths | default({})).get('haproxy', {}).get('log_dir', '/var/log/haproxy'))) ~ '/haproxy.log' }}"
+nginx_monitoring_state_dir: /var/lib/zabbix/nginx-monitoring
+
+# Override installation paths via trusted inventory or role variables.
+nginx_monitor_binary: "{{ nginx_binary | default('/usr/sbin/nginx', true) }}"
+nginx_monitor_prefix: "{{ nginx_prefix | default('/etc/nginx', true) }}"
+nginx_monitor_config: "{{ nginx_monitor_prefix }}/nginx.conf"
+nginx_monitor_status_url: "{{ stats_stat_url | default('') }}"
+openresty_monitor_binary: "{{ openresty_prefix | default('/usr/local/openresty') }}/bin/openresty"
+openresty_monitor_prefix: "{{ openresty_prefix | default('/usr/local/openresty') }}/nginx"
+openresty_monitor_config: "{{ openresty_monitor_prefix }}/conf/nginx.conf"
+openresty_monitor_status_url: ""

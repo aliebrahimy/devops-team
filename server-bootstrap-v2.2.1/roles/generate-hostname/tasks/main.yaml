@@ -1,0 +1,323 @@
+- name: "Sync with SCM before update"
+  awx.awx.project_update:
+    controller_host: "{{ controller_host }}"
+    controller_oauthtoken: "{{ controller_oauth_token }}"
+    validate_certs: false
+    project: "{{ general_config_awx_project | default('General-Config') }}"
+  become: false
+  delegate_to: localhost
+  no_log: true
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname 
+    
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - target_ip is defined and target_ip | length > 0
+      - launch_user is defined and launch_user | length > 0
+    fail_msg: "target_ip and launch_user are required variables"
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+- name: Debug input variables
+  ansible.builtin.debug:
+    msg:
+      - "target_ip: {{ target_ip }}"
+      - "launch_user: {{ launch_user }}"
+      - "server_description: {{ server_description | default('NOT_PROVIDED') }}"
+      - "user_defined_hostname: {{ user_defined_hostname | default('NOT_PROVIDED') }}"
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+- name: Check if update_server_list.sh exists and is executable
+  ansible.builtin.stat:
+    path: "{{ role_path }}/update_server_list.sh"
+  register: script_stat
+  failed_when: false
+  changed_when: false
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+- name: Set default for script_stat if not defined
+  ansible.builtin.set_fact:
+    script_stat:
+      stat:
+        exists: false
+  when:
+    - >-
+      'generate-hostname' in bootstrap_operations or
+      'all' in bootstrap_operations
+    - script_stat is not defined
+  tags: generate-hostname
+
+
+- name: Require hostname allocation script
+  ansible.builtin.assert:
+    that: script_stat.stat.exists | default(false)
+  when: "'generate-hostname' in bootstrap_operations or 'all' in bootstrap_operations"
+  tags: generate-hostname
+
+- name: Validate script permissions
+  ansible.builtin.file:
+    path: "{{ role_path }}/update_server_list.sh"
+    mode: "0755"
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    (script_stat.stat.exists | default(false))
+  tags: generate-hostname
+
+
+- name: Check registry clone is clean
+  ansible.builtin.command:
+    argv: [git, status, --porcelain]
+    chdir: "{{ git_repo_root }}"
+  register: registry_status
+  changed_when: false
+  failed_when: registry_status.rc != 0 or registry_status.stdout | trim | length > 0
+  when: "'generate-hostname' in bootstrap_operations or 'all' in bootstrap_operations"
+  tags: generate-hostname
+
+- name: Fast-forward registry before allocation
+  ansible.builtin.command:
+    argv: [git, pull, --ff-only, origin, "{{ general_config_git_branch | default('master') }}"]
+    chdir: "{{ git_repo_root }}"
+  environment:
+    GIT_SSH_COMMAND: "{{ git_ssh_command }}"
+  changed_when: false
+  when: "'generate-hostname' in bootstrap_operations or 'all' in bootstrap_operations"
+  tags: generate-hostname
+
+- name: Generate hostname using script
+  ansible.builtin.command:
+    argv:
+      - "{{ role_path }}/update_server_list.sh"
+      - "{{ target_ip }}"
+      - "{{ launch_user }}"
+      - "{{ server_description | default('') }}"
+  environment:
+    SERVER_PREPARATION_FILE: "{{ git_repo_root }}/{{ server_prep_file }}"
+  register: script_output
+  changed_when: "'allocation_status=CREATED' in script_output.stdout"
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    (script_stat.stat.exists | default(false))
+  tags: generate-hostname
+
+
+- name: Set hostname from script output or fallback
+  ansible.builtin.set_fact:
+    final_hostname: >-
+      {% if script_stat.stat.exists | default(false) and script_output.stdout | default('') %}
+        {{ (script_output.stdout_lines[0].split('=')[1] | trim) | default('SCRIPT_OUTPUT_INVALID') }}
+      {% else %}
+        {{ user_defined_hostname | default('UNKNOWN_HOST') }}
+      {% endif %}
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+- name: Validate allocated hostname before recording or committing
+  ansible.builtin.assert:
+    that:
+      - (final_hostname | trim) is match('^plva[0-9]+$')
+      - script_output.stdout_lines | length == 2
+      - script_output.stdout_lines[1] in ['allocation_status=CREATED', 'allocation_status=REUSED']
+  when: "'generate-hostname' in bootstrap_operations or 'all' in bootstrap_operations"
+  tags: generate-hostname
+
+- name: Create hostname information
+  ansible.builtin.set_fact:
+    hostname_info:
+      target_ip: "{{ target_ip }}"
+      launch_user: "{{ launch_user }}"
+      server_description: "{{ server_description | default('') }}"
+      user_defined_hostname: "{{ user_defined_hostname | default('') }}"
+      final_hostname: "{{ final_hostname }}"
+      generated_at: "{{ '%Y-%m-%d %H:%M:%S' | strftime }}"
+      script_used: "{{ script_stat.stat.exists | default(false) }}"
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+- name: Ensure generated file directory exists
+  ansible.builtin.file:
+    path: "{{ generated_file | dirname }}"
+    state: directory
+    mode: '0755'
+  delegate_to: localhost
+  become: false
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+- name: Append hostname info to generated file
+  ansible.builtin.lineinfile:
+    path: "{{ generated_file }}"
+    line: "{{ hostname_info | to_json }}"
+    create: true
+    mode: '0644'
+    insertafter: EOF
+  delegate_to: localhost
+  become: false
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+# Configure Git identity
+- name: Configure Git identity for General-Config
+  ansible.builtin.command:
+    argv:
+      - git
+      - config
+      - "{{ item.key }}"
+      - "{{ item.value }}"
+    chdir: "{{ git_repo_root }}"
+  loop:
+    - key: user.name
+      value: ansible
+    - key: user.email
+      value: ansible@sadad.co.ir
+  changed_when: false
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    hostname_info.final_hostname not in ['UNKNOWN_HOST', 'SCRIPT_OUTPUT_INVALID']
+  tags: generate-hostname
+
+
+# Stage Server-Preparation.txt
+- name: Stage Server Preparation changes
+  ansible.builtin.command:
+    argv:
+      - git
+      - add
+      - --
+      - "{{ server_prep_file }}"
+    chdir: "{{ git_repo_root }}"
+  register: git_add_result
+  changed_when: false
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    hostname_info.final_hostname not in ['UNKNOWN_HOST', 'SCRIPT_OUTPUT_INVALID']
+  tags: generate-hostname
+
+
+# Check staged changes
+- name: Check Server Preparation staged changes
+  ansible.builtin.command:
+    argv:
+      - git
+      - diff
+      - --cached
+      - --quiet
+      - --
+      - "{{ server_prep_file }}"
+    chdir: "{{ git_repo_root }}"
+  register: git_staged_check
+  changed_when: false
+  failed_when: git_staged_check.rc not in [0, 1]
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    hostname_info.final_hostname not in ['UNKNOWN_HOST', 'SCRIPT_OUTPUT_INVALID']
+  tags: generate-hostname
+
+
+# Commit changes
+- name: Commit Server Preparation changes
+  ansible.builtin.command:
+    argv:
+      - git
+      - commit
+      - -m
+      - "Add {{ hostname_info.final_hostname }} with IP {{ target_ip }} to Server Preparation list"
+      - --
+      - "{{ server_prep_file }}"
+    chdir: "{{ git_repo_root }}"
+  environment:
+    GIT_AUTHOR_NAME: "ansible"
+    GIT_AUTHOR_EMAIL: "ansible@sadad.co.ir"
+    GIT_COMMITTER_NAME: "ansible"
+    GIT_COMMITTER_EMAIL: "ansible@sadad.co.ir"
+  register: git_commit_result
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    hostname_info.final_hostname not in ['UNKNOWN_HOST', 'SCRIPT_OUTPUT_INVALID'] and
+    git_staged_check.rc == 1
+  tags: generate-hostname
+
+# Push without rebase: concurrent changes must reject this allocation, not merge it.
+# A fresh job reads the winning registry and reuses an existing IP if present.
+# Push changes to GitLab
+- name: Push Server Preparation changes to GitLab
+  ansible.builtin.command:
+    argv:
+      - git
+      - push
+      - origin
+      - "{{ general_config_git_branch | default('master') }}"
+    chdir: "{{ git_repo_root }}"
+  environment:
+    GIT_SSH_COMMAND: "{{ git_ssh_command }}"
+  register: git_push_result
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    hostname_info.final_hostname not in ['UNKNOWN_HOST', 'SCRIPT_OUTPUT_INVALID'] and
+    git_staged_check.rc == 1
+  tags: generate-hostname
+
+- name: Sync with SCM after push
+  no_log: true
+  awx.awx.project_update:
+    controller_host: "{{ controller_host }}"
+    controller_oauthtoken: "{{ controller_oauth_token }}"
+    validate_certs: false
+    project: "{{ general_config_awx_project | default('General-Config') }}"
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    hostname_info.final_hostname not in ['UNKNOWN_HOST', 'SCRIPT_OUTPUT_INVALID']
+  tags: generate-hostname
+
+
+- name: Display final hostname info
+  ansible.builtin.debug:
+    msg: "{{ hostname_info }}"
+  when: >-
+    'generate-hostname' in bootstrap_operations or
+    'all' in bootstrap_operations
+  tags: generate-hostname
+
+
+- name: Fail if hostname generation failed
+  ansible.builtin.fail:
+    msg: "Hostname generation failed. Final hostname: {{ final_hostname }}"
+  when: >-
+    ('generate-hostname' in bootstrap_operations or
+     'all' in bootstrap_operations) and
+    (hostname_info.final_hostname | trim) is not match('^plva[0-9]+$')
+  tags: generate-hostname

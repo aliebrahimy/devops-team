@@ -1,0 +1,198 @@
+{
+  "type": "object",
+  "properties": {
+    "monitoring": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "shared",
+              "nginx",
+              "haproxy",
+              "openresty"
+            ]
+          },
+          "agent": {
+            "type": "object",
+            "properties": {
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "additionalProperties": false
+          },
+          "socket_checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+$"
+                },
+                "host": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "host",
+                "port"
+              ]
+            }
+          },
+          "nginx": {
+            "type": "object",
+            "properties": {
+              "uri_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uri_name",
+                    "nginx_log_file_path",
+                    "log_format"
+                  ],
+                  "properties": {
+                    "uri_name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "nginx_log_file_path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "log_format": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "haproxy": {
+            "type": "object",
+            "properties": {
+              "uri_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uri_name",
+                    "haproxy_log_file_path",
+                    "log_format"
+                  ],
+                  "properties": {
+                    "uri_name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "haproxy_log_file_path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "log_format": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "openresty": {
+            "type": "object",
+            "properties": {
+              "uri_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "uri_name",
+                    "nginx_log_file_path",
+                    "log_format"
+                  ],
+                  "properties": {
+                    "uri_name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "nginx_log_file_path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "log_format": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "zabbix_add": {
+            "enum": [
+              "yes",
+              "no",
+              true,
+              false
+            ],
+            "default": "yes"
+          },
+          "proxy": {
+            "type": "object",
+            "properties": {
+              "selection": {
+                "enum": [
+                  "automatic"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "ssl_check_host": {
+            "type": "string",
+            "minLength": 1
+          },
+          "zabbix_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ssl_check_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

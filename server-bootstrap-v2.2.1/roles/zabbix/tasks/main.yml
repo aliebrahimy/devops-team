@@ -1,0 +1,525 @@
+---
+# Bootstrap selects one monitoring profile for each IP; the legacy direct
+# selected_template input remains supported outside the role-driven playbook.
+- name: Resolve this host's Zabbix monitoring profile
+  ansible.builtin.set_fact:
+    common_active_profile: >-
+      {{ (srvb_host_ops | intersect(['zabbix-config-base', 'zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']) | first | default(''))
+         if srvb_host_ops is defined else (selected_template | default('zabbix-config-base')) }}
+
+- name: Validate this host's profile and Zabbix proxy before changes
+  ansible.builtin.assert:
+    that:
+      - common_active_profile in ['zabbix-config-base', 'zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']
+      - srvb_host_ops is not defined or (srvb_host_ops | intersect(['zabbix-config-base', 'zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']) | length == 1)
+      - srvb_host_ops is not defined or common_active_profile in srvb_host_ops
+      - user_defined_hostname | default('') | trim | length > 0
+      - zabbix_proxy_name | default('') | trim | length > 0
+      - zabbix_server is defined
+      - zabbix_server | string | trim | length > 0
+    fail_msg: Zabbix requires one monitoring profile, the technical host name, and a resolved proxy name and address.
+
+- name: Normalize HAProxy URI monitoring input
+  ansible.builtin.set_fact:
+    haproxy_uri_mon_parsed: >-
+      {{ (haproxy_uri_mon_input | from_yaml) if haproxy_uri_mon_input is string else haproxy_uri_mon_input }}
+  vars:
+    haproxy_uri_mon_input: "{{ haproxy_uri_mon_parsed | default(haproxy_uri_mon_raw | default([], true), true) }}"
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Validate HAProxy URI list
+  ansible.builtin.assert:
+    that:
+      - haproxy_uri_mon_parsed is sequence
+      - haproxy_uri_mon_parsed is not string
+      - haproxy_uri_mon_parsed is not mapping
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Validate each HAProxy URI entry
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.uri_name is defined and item.uri_name is string and item.uri_name | trim | length > 0
+      - item.haproxy_log_file_path is defined and item.haproxy_log_file_path is string and item.haproxy_log_file_path.startswith('/')
+      - item.log_format is defined and item.log_format is string and item.log_format | trim | length > 0
+  loop: "{{ haproxy_uri_mon_parsed | default([]) }}"
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Define script_base_path if not defined
+  ansible.builtin.set_fact:
+    script_base_path: /etc/zabbix/scripts
+  when: script_base_path is not defined
+  
+- name: Install Zabbix Agent
+  ansible.builtin.package:
+    name: zabbix-agent2
+    state: present
+
+- name: Enable and start Zabbix agent
+  ansible.builtin.service:
+    name: zabbix-agent2
+    state: started
+    enabled: true
+
+- name: Gather services before retiring legacy HAProxy monitor
+  ansible.builtin.service_facts:
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Stop and disable legacy HAProxy monitor service if installed
+  ansible.builtin.systemd:
+    name: haproxy-monitor
+    state: stopped
+    enabled: false
+  when:
+    - common_active_profile == 'zabbix-config-for-haproxy'
+    - "'haproxy-monitor.service' in ansible_facts.services"
+
+- name: Remove legacy HAProxy tail script
+  ansible.builtin.file:
+    path: "{{ haproxy_script_path | default('/usr/local/bin/haproxy-status-check.sh') }}"
+    state: absent
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Remove legacy HAProxy monitor unit to prevent duplicate log readers
+  ansible.builtin.file:
+    path: /etc/systemd/system/haproxy-monitor.service
+    state: absent
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+  register: haproxy_legacy_unit_removed
+
+- name: Reload systemd after removing legacy HAProxy monitor
+  ansible.builtin.systemd:
+    daemon_reload: yes
+  when:
+    - common_active_profile == 'zabbix-config-for-haproxy'
+    - haproxy_legacy_unit_removed is changed
+
+- name: Initialize base templates
+  set_fact:
+    base_templates:
+      - "TCP/UDP Stats"
+      - "Template OS Linux by Zabbix agent"
+      - "Template ICMP Ping"
+
+- name: Initialize conditional templates as empty list
+  set_fact:
+    conditional_templates: []
+
+- name: Add Chrony for RedHat
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['Template Chrony peers status'] }}"
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Add NTP for Debian
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['Template NTP peers status'] }}"
+  when: ansible_facts['os_family'] != 'RedHat'  
+
+- name: Create script directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ script_base_path }}"
+    - "{{ script_base_path }}/Socket_scripts"
+    - "{{ script_base_path }}/keepalived"
+    - "{{ script_base_path }}/responsetime_uri"
+    - "{{ script_base_path }}/uri-monitoring"
+
+- name: Copy Zabbix parameter config based on selected template
+  ansible.builtin.template:
+    src: >-
+      {{
+        'monitoring/nginx/templates/parameter.conf.j2' if common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+        else 'monitoring/haproxy/templates/parameter.conf.j2' if common_active_profile == 'zabbix-config-for-haproxy'
+        else 'templates/defaults/parameter.conf.j2'
+      }}
+    dest: "/etc/zabbix/zabbix_agent2.d/parameter.conf"
+    mode: '0644'
+
+- name: Copy IO-stat scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ script_base_path }}/{{ item | basename }}"
+    mode: '0755'
+  loop:
+    - monitoring/disk/scripts/IO_stat.s
+
+- name: Ensure zabbix-sender is installed
+  ansible.builtin.package:
+    name: zabbix-sender
+    state: present
+
+- name: Copy common Zabbix scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ script_base_path }}/{{ item | basename }}"
+    mode: '0755'
+  loop:
+    - monitoring/ssl/scripts/zext_ssl_cert.sh
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']
+  register: ssl_copy_result
+  
+- name: Add SSL Expire for web templates
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['SSL Expire'] }}"
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']  
+
+- name: Template ssl_check_new.sh with user inputs
+  ansible.builtin.template:
+    src: "monitoring/ssl/templates/ssl_check_new.sh.j2"
+    dest: "{{ script_base_path }}/ssl_check_new.sh"
+    mode: '0755'
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']
+
+- name: Add ssl_check to crontab
+  ansible.builtin.cron:
+    name: "Run ssl_check every 6 Hours"
+    minute: "0"
+    hour: "*/6"
+    day: "*"
+    month: "*"
+    weekday: "*"
+    job: "/etc/zabbix/scripts/ssl_check_new.sh"
+    user: root
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']
+
+- name: Copy keepalived scripts if template is loadbalancer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ script_base_path }}/keepalived/{{ item | basename }}"
+    mode: '0755'
+  loop:
+    - monitoring/keepalived/scripts/keepalived.addr.availability.sh
+    - monitoring/keepalived/scripts/keepalived.addr.discovery.sh
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']
+  register: keepalived_copy_result
+
+- name: Add Keepalived for web templates
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['Keepalived-Template'] }}"
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty', 'zabbix-config-for-haproxy']
+
+- name: Normalize Socket Scripts input
+  ansible.builtin.set_fact:
+    socket_scripts: >-
+      {{
+        socket_scripts_list
+        if socket_scripts_list is defined
+        else (
+          raw_socket_scripts | default('[]', true) | from_yaml
+        )
+      }}
+
+- name: Debug parsed socket_scripts
+  ansible.builtin.debug:
+    var: socket_scripts
+  when: socket_scripts is defined
+
+- name: Ensure socket script directory exists
+  ansible.builtin.file:
+    path: "{{ script_base_path }}/Socket_scripts"
+    state: directory
+    owner: zabbix
+    group: zabbix
+    mode: '0755'
+  when: socket_scripts is defined
+
+- name: Deploy socket scripts from template
+  ansible.builtin.template:
+    src: monitoring/socket/templates/socket_check.pl.j2
+    dest: "{{ script_base_path }}/Socket_scripts/{{ item.name }}.perl"
+    mode: '0755'
+    owner: zabbix
+    group: zabbix
+  loop: "{{ socket_scripts | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: socket_scripts is defined
+
+- name: Add userparameter config for each socket check
+  ansible.builtin.lineinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    line: "UserParameter={{ item.name }},{{ script_base_path }}/Socket_scripts/{{ item.name }}.perl {{ item.host }} {{ item.port }}"
+    create: yes
+    state: present
+  loop: "{{ socket_scripts | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: socket_scripts is defined
+  register: socket_copy_result
+
+- name: Add Nginx Response Time' to template_names
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['Nginx Response Time'] }}"
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']  
+
+- name: Add UserParameter config for discovery_script.sh
+  ansible.builtin.lineinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    line: 'UserParameter=nginx.response.discovery,/etc/zabbix/scripts/responsetime_uri/discovery_script.sh'
+    create: yes
+    state: present
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+  notify: Restart Zabbix agent
+
+- name: Convert nginx_uri_mon_raw to list
+  ansible.builtin.set_fact:
+    nginx_uris: "{{ (nginx_uri_mon_raw | default('[]', true) | from_yaml) if nginx_uri_mon_raw is string else nginx_uri_mon_raw | default([], true) }}"
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+
+- name: Generate nginx_uris.yml dynamically
+  ansible.builtin.template:
+    src: monitoring/nginx/templates/nginx_uris.yml.j2
+    dest: "{{ script_base_path }}/responsetime_uri/nginx_uris.yml"
+    mode: '0644'
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+
+- name: Add UserParameter config for nginx_uris-mon
+  ansible.builtin.lineinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    line: 'UserParameter=nginx.uri.discovery,/etc/zabbix/scripts/uri-monitoring/nginx_uri_discovery.py'
+    create: yes
+    state: present
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+  register: nginx_uris_result
+  notify: Restart Zabbix agent
+
+- name: Add Nginx templates
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['Nginx URIs'] }}"
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+
+- name: Normalize Nginx URI monitoring input
+  ansible.builtin.set_fact:
+    nginx_uri_mon_parsed: >-
+      {{
+        nginx_uri_mon_parsed
+        if (nginx_uri_mon_parsed is defined and nginx_uri_mon_parsed | length > 0)
+        else nginx_uris
+      }}
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+
+- name: Template nginx_uris.yml from user input
+  ansible.builtin.template:
+    src: monitoring/nginx/templates/nginx_uris-mon.yml.j2
+    dest: "{{ script_base_path }}/uri-monitoring/nginx_uris.yml"
+    mode: '0644'
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+
+- name: Copy HAProxy discovery wrappers if template is haproxy
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ script_base_path }}/uri-monitoring/{{ item | basename }}"
+    mode: '0755'
+  loop:
+    - monitoring/haproxy/scripts/haproxy_uri_discovery.py
+    - monitoring/haproxy/scripts/haproxy_discovery_script.sh
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Add UserParameter config for haproxy response discovery
+  ansible.builtin.lineinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    line: 'UserParameter=haproxy.response.discovery,/etc/zabbix/scripts/uri-monitoring/haproxy_discovery_script.sh'
+    create: yes
+    state: present
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+  notify: Restart Zabbix agent
+
+- name: Add UserParameter config for haproxy URI discovery
+  ansible.builtin.lineinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    line: 'UserParameter=haproxy.uri.discovery,/etc/zabbix/scripts/uri-monitoring/haproxy_uri_discovery.py'
+    create: yes
+    state: present
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+  notify: Restart Zabbix agent
+
+- name: Add HAProxy Response Time templates
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['HAProxy Response Time'] }}"
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Template unified HAProxy collector with Survey variables
+  ansible.builtin.template:
+    src: monitoring/haproxy/templates/zbx_haproxy_uri_stats.py.j2
+    dest: "{{ script_base_path }}/uri-monitoring/zbx_haproxy_uri_stats.py"
+    mode: '0755'
+    owner: root
+    group: root
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+  register: haproxy_uris_result
+
+- name: Add 'HAProxy URIs' templates
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['HAProxy URIs'] }}"
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Ensure zabbix user exists for HAProxy monitoring files
+  ansible.builtin.user:
+    name: zabbix
+    system: yes
+    shell: /sbin/nologin
+    create_home: no
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Template haproxy_uris.yml from existing Survey input
+  ansible.builtin.template:
+    src: monitoring/haproxy/templates/haproxy_uris-mon.yml.j2
+    dest: "{{ script_base_path }}/uri-monitoring/haproxy_uris.yml"
+    mode: '0644'
+    owner: root
+    group: zabbix
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Inspect configured HAProxy log file without creating or changing it
+  ansible.builtin.stat:
+    path: "{{ haproxy_log_path }}"
+  register: haproxy_log_stat
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Report HAProxy log not yet present
+  ansible.builtin.debug:
+    msg: "HAProxy log {{ haproxy_log_path }} not yet present; collector can discover rsyslog paths and will read logs when available."
+  when:
+    - common_active_profile == 'zabbix-config-for-haproxy'
+    - not haproxy_log_stat.stat.exists
+
+- name: Ensure HAProxy collector state directory exists
+  ansible.builtin.file:
+    path: /var/lib/zabbix/haproxy-monitor
+    state: directory
+    owner: zabbix
+    group: zabbix
+    mode: '0750'
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Check HAProxy collector state file
+  ansible.builtin.stat:
+    path: /var/lib/zabbix/haproxy-monitor/state.json
+  register: haproxy_state_file
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Ensure HAProxy collector state file is accessible to Zabbix
+  ansible.builtin.file:
+    path: /var/lib/zabbix/haproxy-monitor/state.json
+    state: file
+    owner: zabbix
+    group: zabbix
+    mode: '0640'
+  when:
+    - common_active_profile == 'zabbix-config-for-haproxy'
+    - haproxy_state_file.stat.exists
+
+- name: Remove legacy HAProxy URI stats cron job
+  ansible.builtin.cron:
+    name: "Run zbx_haproxy_uri_stats.py every minute"
+    state: absent
+    user: root
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Add unified HAProxy collector to crontab
+  ansible.builtin.cron:
+    name: "Run unified HAProxy collector every minute"
+    minute: "*"
+    hour: "*"
+    day: "*"
+    month: "*"
+    weekday: "*"
+    job: "/usr/bin/flock -n /var/lib/zabbix/haproxy-monitor/collector.lock /usr/bin/python3.10 {{ script_base_path }}/uri-monitoring/zbx_haproxy_uri_stats.py"
+    user: root
+  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+#- name: Add HAProxy status check templates
+#  set_fact:
+#    conditional_templates: "{{ conditional_templates + ['haproxy_status_check'] }}"
+#  when: common_active_profile == 'zabbix-config-for-haproxy'
+
+- name: Add UserParameter config for nginx.stats
+  ansible.builtin.lineinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    line: 'UserParameter=nginx.stats[*],/usr/bin/python3 /etc/zabbix/scripts/zbx_nginx_stats.py $1'
+    create: yes
+    state: present
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+  register: nginx_stats_result
+  notify: Restart Zabbix agent
+
+- name: Add Nginx templates
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['Template Nginx'] }}"
+  when: common_active_profile in ['zabbix-config-for-nginx', 'zabbix-config-for-openresty']
+  
+- name: Add HAPROXY Status check templates
+  set_fact:
+    conditional_templates: "{{ conditional_templates + ['haproxy_status_check'] }}"
+  when: common_active_profile == 'zabbix-config-for-haproxy'  
+
+- name: Copy OS-specific script
+  ansible.builtin.copy:
+    src: "{{ os_specific_script }}"
+    dest: "{{ script_base_path }}/{{ os_specific_script | basename }}"
+    mode: '0755'
+  vars:
+    os_specific_script: >-
+      {{
+        'monitoring/chrony/scripts/chrony-peers.py' if ansible_facts['os_family'] == 'RedHat'
+        else 'monitoring/chrony/scripts/ntp-peers.pl'
+      }}
+
+- name: Add OS-specific UserParameter entries to parameter.conf
+  ansible.builtin.blockinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    create: yes
+    marker: "# {mark} OS-specific NTP/Chrony Monitoring"
+    block: |
+      {% if ansible_facts['os_family'] == 'RedHat' %}
+      UserParameter=uchrony.value[*],/etc/zabbix/scripts/chrony-peers.py $1 $2
+      UserParameter=uchrony.discovery,/etc/zabbix/scripts/chrony-peers.py discovery
+      {% else %}
+      UserParameter=uNTP.value[*],/etc/zabbix/scripts/ntp-peers.pl $1 $2
+      UserParameter=uNTP.discovery,/etc/zabbix/scripts/ntp-peers.pl discovery
+      {% endif %}
+
+- name: Merge base and conditional templates
+  set_fact:
+    template_names: "{{ base_templates + conditional_templates }}"
+
+- name: Synchronize Zabbix proxy and conditionally register missing hosts
+  ansible.builtin.import_tasks: sync-host.yml
+
+- name: Configure Zabbix Agent
+  ansible.builtin.template:
+    src: templates/zabbix_agent2.conf.j2
+    dest: /etc/zabbix/zabbix_agent2.conf
+    mode: '0644'
+  notify: Restart Zabbix agent
+  
+- name: Restart Zabbix agent to load new config
+  ansible.builtin.service:
+    name: zabbix-agent2
+    state: restarted
+  when: socket_scripts is defined
+
+# Keep the Nginx/OpenResty collector deployment independently maintainable.
+- name: Select Nginx monitoring
+  ansible.builtin.include_tasks: monitoring/nginx.yml
+  when: common_active_profile == 'zabbix-config-for-nginx'
+
+- name: Select OpenResty monitoring
+  ansible.builtin.include_tasks: monitoring/openresty.yml
+  when: common_active_profile == 'zabbix-config-for-openresty'
+
+- name: Reload Zabbix proxy configuration cache
+  ansible.builtin.shell: |
+    zabbix_proxy -R config_cache_reload && echo "Successfully reloaded configuration cache on Zabbix proxy {{ zabbix_server }}"
+  delegate_to: "{{ zabbix_server }}"
+  vars:
+    ansible_user: "{{ zabbix_proxy_ssh_user | default((hostvars['localhost'].sb | default({})).get('connection', {}).get('ansible_user', 'root')) }}"
+    ansible_ssh_user: "{{ ansible_user }}"
+    ansible_become: "{{ zabbix_proxy_ssh_become | default((hostvars['localhost'].sb | default({})).get('connection', {}).get('privilege_mode', 'direct_root') == 'sudo') | bool }}"
+  changed_when: true
+  when:
+    - zabbix_server is defined
+    - zabbix_server | length > 0

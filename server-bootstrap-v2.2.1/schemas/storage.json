@@ -1,0 +1,230 @@
+{
+  "type": "object",
+  "properties": {
+    "storage_profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "volume_groups"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "volume_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/profileVG"
+            },
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "storage_plans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "target_ip"
+        ],
+        "properties": {
+          "target_ip": {
+            "type": "string",
+            "format": "ipv4"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "volume_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/vg"
+            },
+            "minItems": 1
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {
+              "volume_groups": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "physical_volumes": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^/dev/"
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "physical_volumes"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "profile"
+            ],
+            "not": {
+              "required": [
+                "volume_groups"
+              ]
+            }
+          },
+          {
+            "required": [
+              "volume_groups"
+            ],
+            "not": {
+              "required": [
+                "overrides"
+              ]
+            }
+          }
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "vg": {
+      "type": "object",
+      "required": [
+        "vg_name",
+        "physical_volumes",
+        "logical_volumes"
+      ],
+      "properties": {
+        "vg_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+_.-]+$"
+        },
+        "physical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^/dev/"
+          },
+          "uniqueItems": true
+        },
+        "logical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "lv_name",
+              "size",
+              "filesystem",
+              "mount_point"
+            ],
+            "properties": {
+              "lv_name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9+_.-]+$"
+              },
+              "size": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(100%FREE|[1-9][0-9]{0,14}[kKmMgGtTpPeE]([iI]?[bB])?)$"
+              },
+              "filesystem": {
+                "enum": [
+                  "xfs",
+                  "ext4"
+                ]
+              },
+              "mount_point": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "allow_extend": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "profileVG": {
+      "type": "object",
+      "required": [
+        "vg_name",
+        "logical_volumes"
+      ],
+      "properties": {
+        "vg_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+_.-]+$"
+        },
+        "physical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^/dev/"
+          },
+          "uniqueItems": true
+        },
+        "logical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "lv_name",
+              "size",
+              "filesystem",
+              "mount_point"
+            ],
+            "properties": {
+              "lv_name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9+_.-]+$"
+              },
+              "size": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(100%FREE|[1-9][0-9]{0,14}[kKmMgGtTpPeE]([iI]?[bB])?)$"
+              },
+              "filesystem": {
+                "enum": [
+                  "xfs",
+                  "ext4"
+                ]
+              },
+              "mount_point": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "allow_extend": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,43 @@
+---
+- name: Controller generate-hostname
+  when: >-
+    'generate-hostname' in node.ops and not (controller_log.get(node.ip,{}).values() | selectattr('status','equalto','FAILED')
+    | list | length)
+  block:
+    - name: Execute generate-hostname
+      ansible.builtin.include_role:
+        name: generate-hostname
+      vars:
+        target_ip: "{{ node.ip }}"
+        server_description: "{{ node.description }}"
+        generated_file: "{{ bootstrap_generated_file }}"
+        launch_user: "{{ bootstrap_launch_user }}"
+        user_defined_hostname: "{{ node.hostname }}"
+    - ansible.builtin.set_fact:
+        controller_log: >-
+          {{ controller_log | combine({node.ip: {'generate-hostname': {'status':'SUCCESS', 'hostname': final_hostname
+          | trim}}}, recursive=true) }}
+  rescue:
+    - ansible.builtin.set_fact:
+        controller_log: >-
+          {{ controller_log | combine({node.ip: {'generate-hostname': {'status':'FAILED', 'error':'Controller role failed'}}},
+          recursive=true) }}
+- name: Controller update-sshconfig
+  when: >-
+    'update-sshconfig' in node.ops and not (controller_log.get(node.ip,{}).values() | selectattr('status','equalto','FAILED')
+    | list | length)
+  block:
+    - name: Execute update-sshconfig
+      ansible.builtin.include_role:
+        name: update-sshconfig
+      vars:
+        target_ip: "{{ node.ip }}"
+        server_description: "{{ node.description }}"
+    - ansible.builtin.set_fact:
+        controller_log: "{{ controller_log | combine({node.ip: {'update-sshconfig': {'status':'SUCCESS'}}}, recursive=true)\
+          \ }}"
+  rescue:
+    - ansible.builtin.set_fact:
+        controller_log: >-
+          {{ controller_log | combine({node.ip: {'update-sshconfig': {'status':'FAILED', 'error':'Controller role failed'}}},
+          recursive=true) }}

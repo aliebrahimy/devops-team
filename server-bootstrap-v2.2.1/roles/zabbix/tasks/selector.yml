@@ -1,0 +1,332 @@
+---
+# =========================================================
+# 1. Authenticate to Zabbix API
+# =========================================================
+
+- name: Validate Zabbix API credentials and proxy registry
+  ansible.builtin.assert:
+    that:
+      - zabbix_url | string | length > 0
+      - zabbix_user | string | length > 0
+      - zabbix_password | string | length > 0
+      - proxy_monitoring_hosts is mapping
+      - proxy_monitoring_hosts | length > 0
+    fail_msg: "Provide ZABBIX_URL, ZABBIX_USER, ZABBIX_PASSWORD and ZABBIX_PROXY_MONITORING_HOSTS_JSON via AWX credentials/environment."
+  no_log: true
+
+
+- name: Authenticate to Zabbix API
+  ansible.builtin.uri:
+    url: "{{ zabbix_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Content-Type: application/json-rpc
+    body:
+      jsonrpc: "2.0"
+      method: user.login
+      params:
+        username: "{{ zabbix_user }}"
+        password: "{{ zabbix_password }}"
+      id: 1
+    validate_certs: false
+    status_code: 200
+  register: zabbix_auth
+  no_log: true
+
+- name: Verify Zabbix authentication
+  ansible.builtin.assert:
+    that:
+      - zabbix_auth.json.result is defined
+      - zabbix_auth.json.result | length > 0
+    fail_msg: "Zabbix authentication failed."
+
+# =========================================================
+# 2. Get Linux proxies
+# =========================================================
+
+- name: Get Linux proxies
+  ansible.builtin.uri:
+    url: "{{ zabbix_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Content-Type: application/json-rpc
+      Authorization: "Bearer {{ zabbix_auth.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: proxy.get
+      params:
+        output:
+          - proxyid
+          - name
+          - state
+          - compatibility
+        selectHosts: count
+        filter:
+          name: "{{ proxy_monitoring_hosts.keys() | list }}"
+      id: 2
+    validate_certs: false
+    status_code: 200
+  register: zabbix_proxies
+  no_log: true
+
+- name: Verify proxy discovery
+  ansible.builtin.assert:
+    that:
+      - zabbix_proxies.json.result is defined
+      - zabbix_proxies.json.result | length == (proxy_monitoring_hosts | length)
+    fail_msg: "Proxy discovery count does not match the configured proxy registry. Check proxy names and Zabbix API response."
+
+# =========================================================
+# 3. Get monitoring hosts
+# =========================================================
+
+- name: Get monitoring hosts by technical hostname
+  ansible.builtin.uri:
+    url: "{{ zabbix_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Content-Type: application/json-rpc
+      Authorization: "Bearer {{ zabbix_auth.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: host.get
+      params:
+        output:
+          - hostid
+          - host
+          - status
+        filter:
+          host: "{{ proxy_monitoring_hosts.values() | list }}"
+      id: 3
+    validate_certs: false
+    status_code: 200
+  register: zabbix_monitoring_hosts
+  no_log: true
+
+- name: Verify monitoring hosts
+  ansible.builtin.assert:
+    that:
+      - zabbix_monitoring_hosts.json.result is defined
+      - zabbix_monitoring_hosts.json.result | length == (proxy_monitoring_hosts | length)
+    fail_msg: "Could not find all configured proxy monitoring hosts."
+
+# =========================================================
+# 4. Build monitoring host ID mapping
+# =========================================================
+
+- name: Initialize monitoring host ID mapping
+  ansible.builtin.set_fact:
+    zabbix_monitoring_host_ids: {}
+
+- name: Build monitoring host ID mapping
+  ansible.builtin.set_fact:
+    zabbix_monitoring_host_ids: >-
+      {{
+        zabbix_monitoring_host_ids
+        | combine({item.host: item.hostid})
+      }}
+  loop: "{{ zabbix_monitoring_hosts.json.result }}"
+  loop_control:
+    label: "{{ item.host }}"
+
+# =========================================================
+# 5. Get CPU and memory metrics
+# =========================================================
+
+- name: Get CPU and memory metrics
+  ansible.builtin.uri:
+    url: "{{ zabbix_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Content-Type: application/json-rpc
+      Authorization: "Bearer {{ zabbix_auth.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: item.get
+      params:
+        output:
+          - itemid
+          - hostid
+          - key_
+          - lastvalue
+          - lastclock
+          - status
+          - state
+        hostids: "{{ zabbix_monitoring_hosts.json.result | map(attribute='hostid') | list }}"
+        filter:
+          key_:
+            - system.cpu.util
+            - vm.memory.utilization
+      id: 4
+    validate_certs: false
+    status_code: 200
+  register: zabbix_metrics
+  no_log: true
+
+- name: Verify metric API response
+  ansible.builtin.assert:
+    that:
+      - zabbix_metrics.json.result is defined
+    fail_msg: "Could not retrieve Zabbix monitoring metrics."
+
+# =========================================================
+# 6. Initialize candidates
+# =========================================================
+
+- name: Initialize proxy candidates
+  ansible.builtin.set_fact:
+    zabbix_proxy_candidates: []
+
+- name: Get current timestamp
+  ansible.builtin.set_fact:
+    zabbix_current_timestamp: "{{ lookup('pipe', 'date +%s') | int }}"
+
+# =========================================================
+# 7. Build eligible proxy candidates
+# =========================================================
+
+- name: Build eligible proxy candidates
+  ansible.builtin.set_fact:
+    zabbix_proxy_candidates: "{{ zabbix_proxy_candidates + [candidate] }}"
+  vars:
+    monitoring_host: "{{ proxy_monitoring_hosts[item.name] }}"
+
+    monitoring_host_record: >-
+      {{
+        zabbix_monitoring_hosts.json.result
+        | selectattr('host', 'equalto', monitoring_host)
+        | list
+        | first
+        | default({})
+      }}
+
+    monitoring_host_id: "{{ monitoring_host_record.hostid | default('') }}"
+
+    cpu_items: >-
+      {{
+        zabbix_metrics.json.result
+        | selectattr('hostid', 'equalto', monitoring_host_id)
+        | selectattr('key_', 'equalto', 'system.cpu.util')
+        | list
+      }}
+
+    memory_items: >-
+      {{
+        zabbix_metrics.json.result
+        | selectattr('hostid', 'equalto', monitoring_host_id)
+        | selectattr('key_', 'equalto', 'vm.memory.utilization')
+        | list
+      }}
+
+    cpu_item: "{{ cpu_items | first | default({}) }}"
+    memory_item: "{{ memory_items | first | default({}) }}"
+
+    candidate:
+      name: "{{ item.name }}"
+      hosts: "{{ item.hosts | int }}"
+      cpu: "{{ cpu_item.lastvalue | default(0) | float }}"
+      memory: "{{ memory_item.lastvalue | default(0) | float }}"
+
+  loop: "{{ zabbix_proxies.json.result }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - item.state | int == 2
+    - item.compatibility | int == 1
+    - monitoring_host_record.hostid is defined
+    - monitoring_host_record.status | default(1) | int == 0
+    - cpu_items | length == 1
+    - memory_items | length == 1
+    - cpu_item.status | default(1) | int == 0
+    - memory_item.status | default(1) | int == 0
+    - cpu_item.state | default(1) | int == 0
+    - memory_item.state | default(1) | int == 0
+    - cpu_item.lastclock | default(0) | int > 0
+    - memory_item.lastclock | default(0) | int > 0
+    - (zabbix_current_timestamp | int) - (cpu_item.lastclock | int) <= (zabbix_proxy_max_metric_age | int)
+    - (zabbix_current_timestamp | int) - (memory_item.lastclock | int) <= (zabbix_proxy_max_metric_age | int)
+
+# =========================================================
+# 8. Verify eligible proxies
+# =========================================================
+
+- name: Verify eligible proxies
+  ansible.builtin.assert:
+    that:
+      - zabbix_proxy_candidates | length > 0
+    fail_msg: "No online and compatible Linux proxies with valid metrics are available."
+
+# =========================================================
+# 9. Calculate maximum workload values
+# =========================================================
+
+- name: Calculate maximum workload values
+  ansible.builtin.set_fact:
+    zabbix_proxy_max_hosts: "{{ zabbix_proxy_candidates | map(attribute='hosts') | map('int') | max | float }}"
+    zabbix_proxy_max_cpu: "{{ zabbix_proxy_candidates | map(attribute='cpu') | map('float') | max | float }}"
+    zabbix_proxy_max_memory: "{{ zabbix_proxy_candidates | map(attribute='memory') | map('float') | max | float }}"
+
+# =========================================================
+# 10. Initialize scored proxies
+# =========================================================
+
+- name: Initialize scored proxies
+  ansible.builtin.set_fact:
+    zabbix_proxy_scored: []
+
+# =========================================================
+# 11. Calculate proxy workload scores
+# =========================================================
+
+- name: Calculate proxy workload scores
+  ansible.builtin.set_fact:
+    zabbix_proxy_scored: "{{ zabbix_proxy_scored + [scored_proxy] }}"
+  vars:
+    scored_proxy:
+      name: "{{ item.name }}"
+      score: >-
+        {{
+          (
+            (
+              item.hosts | float
+              / (zabbix_proxy_max_hosts | float if zabbix_proxy_max_hosts | float > 0 else 1)
+              * zabbix_proxy_host_weight
+            )
+            +
+            (
+              item.cpu | float
+              / (zabbix_proxy_max_cpu | float if zabbix_proxy_max_cpu | float > 0 else 1)
+              * zabbix_proxy_cpu_weight
+            )
+            +
+            (
+              item.memory | float
+              / (zabbix_proxy_max_memory | float if zabbix_proxy_max_memory | float > 0 else 1)
+              * zabbix_proxy_memory_weight
+            )
+          ) | round(2)
+        }}
+  loop: "{{ zabbix_proxy_candidates }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# =========================================================
+# 12. Export selected proxy name
+# =========================================================
+
+- name: Export selected Zabbix proxy name
+  ansible.builtin.set_fact:
+    zabbix_proxy_name: "{{ (zabbix_proxy_scored | sort(attribute='score') | first).name }}"
+
+# =========================================================
+# 13. Display selected variable
+# =========================================================
+
+- name: Display selected Zabbix proxy
+  ansible.builtin.debug:
+    msg:
+      zabbix_proxy_name: "{{ zabbix_proxy_name }}"

@@ -1,0 +1,11 @@
+---
+- name: Install dependencies from isolated RPM repository
+  shell: >-
+    {{ 'dnf' if ansible_pkg_mgr == 'dnf' else 'yum' }} -y
+    --disablerepo='*'
+    --repofrompath={{ openresty_offline_repo_id }},{{ openresty_offline_repo_url }}
+    --enablerepo={{ openresty_offline_repo_id }}
+    install gcc make perl tar gzip pcre-devel zlib-devel openssl-devel gd-devel
+  args:
+    executable: /bin/sh
+  # Requires repodata/ generated in advance. Older yum versions may lack --repofrompath.

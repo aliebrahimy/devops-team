@@ -1,0 +1,5 @@
+---
+- name: Restart lsyncd
+  ansible.builtin.service:
+    name: lsyncd
+    state: restarted

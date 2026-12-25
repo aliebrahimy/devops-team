@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+# Compatibility entry point for the existing Nginx Response Time discovery rule.
+import os, sys
+args = ['--discover-response'] if '--discover' in sys.argv else []
+os.execv('/usr/bin/python3', ['/usr/bin/python3', '/etc/zabbix/scripts/nginx-monitoring/nginx_auto_monitor.py'] + args)

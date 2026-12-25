@@ -1,0 +1,27 @@
+- name: Update SSH config using script
+  ansible.builtin.command:
+    argv:
+      - /bin/bash
+      - "{{ role_path }}/update_ssh_config.sh"
+      - "{{ server_description }}"
+      - "{{ target_ip }}"
+    chdir: "{{ role_path }}"
+  environment:
+    AWX_API_URL: "{{ controller_host }}"
+    AWX_API_TOKEN: "{{ controller_oauth_token }}"
+    GIT_SSH_COMMAND: "{{ git_ssh_command }}"
+
+    LINUX_TEAM_GIT_DIR: "{{ linux_team_git_dir }}"
+    LINUX_TEAM_AWX_PROJECT_ID: "17"
+
+    # GitLab ansible user identity
+    GIT_AUTHOR_NAME: "ansible"
+    GIT_AUTHOR_EMAIL: "ansible@sadad.co.ir"
+    GIT_COMMITTER_NAME: "ansible"
+    GIT_COMMITTER_EMAIL: "ansible@sadad.co.ir"
+
+  register: ssh_update_output
+  changed_when: "'SSH_CONFIG_ADDED' in ssh_update_output.stdout"
+  failed_when: ssh_update_output.rc != 0
+  no_log: true
+

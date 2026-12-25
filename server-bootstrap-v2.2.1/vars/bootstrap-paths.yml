@@ -1,0 +1,18 @@
+---
+# Canonical paths for new Bootstrap deployments. Existing configs are not migrated automatically.
+srvb_paths:
+  nginx:
+    config_dir: /etc/nginx
+    log_dir: /opt/nginx/logs
+    default_lvm_mount: /opt
+  haproxy:
+    config_dir: /etc/haproxy
+    log_dir: /var/log/haproxy
+    default_lvm_mount: /var/log/haproxy
+  openresty:
+    prefix: /usr/local/openresty
+    config_dir: /usr/local/openresty/nginx/conf
+    log_dir: /opt/openresty/logs
+    default_lvm_mount: /opt
+  rke2:
+    default_lvm_mount: /var/lib/rancher

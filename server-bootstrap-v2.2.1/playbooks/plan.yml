@@ -1,0 +1,121 @@
+---
+- name: Build dynamic inventory and inspect controller prerequisites
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  tasks:
+    - name: Resolve inventory and automatic proxy
+      when: sb.valid
+      block:
+        - name: Inspect Zabbix proxy workload
+          ansible.builtin.include_role:
+            name: zabbix
+            tasks_from: selector
+            defaults_from: selector
+          when: sb.live and sb.ops | select('match','^zabbix-') | list | length > 0
+        - name: Validate selected proxy endpoint
+          ansible.builtin.assert:
+            that: (lookup('env','ZABBIX_PROXY_MAP_JSON') | from_json)[zabbix_proxy_name] | trim | length > 0
+          when: sb.live and sb.ops | select('match','^zabbix-') | list | length > 0
+        - name: Preview existing Zabbix assignments using read-only queries
+          ansible.builtin.include_tasks: monitoring-preview.yml
+          when: sb.live and sb.ops | select('match','^zabbix-') | list | length > 0
+        - name: Reject collisions with pre-existing target aliases
+          ansible.builtin.assert:
+            that:
+              - "'srvb_v21' not in groups"
+              - sb.rows | map(attribute='alias') | intersect(groups['all']) | length == 0
+        - name: Add each resolved host exactly once
+          changed_when: false
+          ansible.builtin.add_host:
+            name: "{{ item.alias }}"
+            groups: srvb_v21
+            ansible_host: "{{ item.ip }}"
+            ansible_user: "{{ sb.connection.ansible_user }}"
+            ansible_ssh_user: "{{ sb.connection.ansible_user }}"
+            ansible_become: "{{ sb.connection.privilege_mode == 'sudo' }}"
+            ansible_become_method: sudo
+            ansible_become_user: root
+            ansible_connection: ssh
+            row: "{{ item }}"
+          loop: "{{ sb.rows }}"
+          loop_control:
+            label: "{{ item.ip }}"
+      rescue:
+        - ansible.builtin.set_fact:
+            preflight_problem: Controller preflight failed
+- name: Inspect all live targets without installing or changing resources
+  hosts: srvb_v21
+  gather_facts: false
+  become: false
+  strategy: linear
+  tasks:
+    - name: Read target facts
+      when: hostvars['localhost'].sb.valid and hostvars['localhost'].sb.live and not hostvars['localhost'].preflight_problem and row.needs_target
+      block:
+        - name: Validate effective SSH login and escalation policy
+          ansible.builtin.assert:
+            that:
+              - ansible_user == hostvars['localhost'].sb.connection.ansible_user
+              - ansible_ssh_user | default(ansible_user) == hostvars['localhost'].sb.connection.ansible_user
+              - (ansible_become | bool) == (hostvars['localhost'].sb.connection.privilege_mode == 'sudo')
+            fail_msg: "AWX or inventory overrides the SSH login/escalation policy. For a key in /root/.ssh/authorized_keys use root/direct_root."
+        - ansible.builtin.setup:
+        - name: Validate execution identity and supported OS
+          ansible.builtin.assert:
+            that:
+              - ansible_facts.system == 'Linux'
+              - ansible_facts.user_id == 'root'
+              - "'ad-realm-join' not in row.ops or ansible_facts.distribution in ['Ubuntu','RedHat'] or (ansible_facts.distribution == 'CentOS' and ansible_facts.distribution_major_version == '7')"
+              - "'install-openresty' not in row.ops or ansible_facts.os_family in ['RedHat','Debian','Suse','Archlinux']"
+              - "'install-haproxy' not in row.ops or ansible_facts.os_family in ['RedHat','Debian','Suse']"
+        - name: Check packages for plan
+          ansible.builtin.package_facts:
+            manager: auto
+          when: row.ops | intersect(['install-nginx','install-redis','install-haproxy','app_server']) | length > 0
+        - name: Inspect every VG, LV, PV, filesystem and mount before Apply
+          bootstrap_storage:
+            groups: "{{ row.storage.volume_groups }}"
+          register: storage_probe
+          when: "'lvm' in row.ops"
+        - name: Mark checked host
+          ansible.builtin.set_fact:
+            checked_ip: "{{ row.ip }}"
+      rescue:
+        - ansible.builtin.set_fact:
+            preflight_error: "{{ ansible_failed_result.msg if ansible_failed_task.name in ['Inspect every VG, LV, PV, filesystem and mount before Apply', 'Validate effective SSH login and escalation policy'] else 'Target preflight failed' }}"
+- name: Require complete preflight across the entire request
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Block Apply when any target failed, was unreachable or excluded by Limit
+      ansible.builtin.set_fact:
+        preflight_problem: "Preflight incomplete for {{ item.ip }}"
+      when:
+        - sb.valid and sb.live and not preflight_problem
+        - item.needs_target
+        - hostvars[item.alias].checked_ip | default('') != item.ip
+      loop: "{{ sb.rows | default([]) }}"
+      loop_control:
+        label: "{{ item.ip }}"
+    - name: Publish operation plan
+      ansible.builtin.debug:
+        msg:
+          target: "{{ item.ip }}"
+          operations: "{{ item.ops }}"
+          mode: "{{ 'live' if sb.live else 'offline' }}"
+          monitoring: "{{ (monitoring_preview | default({})).get(item.ip, {}) }}"
+          resolved_storage: "{{ item.storage }}"
+          storage: "{{ hostvars[item.alias].storage_probe.actions | default([]) }}"
+          installed_packages: "{{ (hostvars[item.alias].ansible_facts.packages | default({})).keys() | intersect(['nginx','redis','haproxy','docker']) }}"
+          warnings: "{{ sb.warnings }}"
+      loop: "{{ sb.rows | default([]) }}"
+      loop_control:
+        label: "{{ item.ip }}"
+      when: not preflight_problem
+    - name: Open Apply gate only after entire preflight
+      ansible.builtin.set_fact:
+        approved: "{{ sb.valid and sb.apply and sb.live and not preflight_problem }}"

@@ -1,0 +1,66 @@
+---
+#- name: Validate AD join credentials
+#  ansible.builtin.assert:
+#    that:
+#      - AD_JOIN_USER | default('') | length > 0
+#      - AD_JOIN_PASS is defined
+#      - AD_JOIN_PASS | string | length > 0
+#    fail_msg: "Set ad_join_user and ad_join_password using AWX credentials or Ansible Vault."
+#  no_log: false
+
+- name: Select AD join script
+  ansible.builtin.set_fact:
+    ad_join_script: >-
+      {{
+        'ad_realm_join_ubuntu.sh'
+        if ansible_distribution == 'Ubuntu'
+        else 'ad_realm_join_centos.sh'
+        if ansible_distribution == 'CentOS' and ansible_distribution_major_version | int == 7
+        else 'ad_realm_join_redhat.sh'
+        if ansible_distribution == 'RedHat'
+        else ''
+      }}
+
+- name: Skip unsupported operating system
+  ansible.builtin.debug:
+    msg: "AD domain join skipped: unsupported OS {{ ansible_distribution }} {{ ansible_distribution_version }}"
+  when: ad_join_script | length == 0
+
+- name: Execute AD domain join
+  when: ad_join_script | length > 0
+  block:
+    - name: Copy AD join script
+      ansible.builtin.copy:
+        src: "{{ ad_join_script }}"
+        dest: "/tmp/{{ ad_join_script }}"
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Run AD join script
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - "/tmp/{{ ad_join_script }}"
+      environment:
+        AD_JOIN_USER: "{{ lookup('env', 'AD_JOIN_USER') }}"
+        AD_JOIN_PASS: "{{ lookup('env', 'AD_JOIN_PASS') }}"
+      register: ad_join_result
+      no_log: true
+      changed_when: ad_join_result.rc == 0
+
+  rescue:
+    - name: Report AD join failure
+      ansible.builtin.fail:
+        msg: >-
+          AD domain join failed on {{ inventory_hostname }}.
+          Failed task: {{ ansible_failed_task.name | default('Unknown') }}.
+          Review target-side logs and protected task output.
+
+  always:
+    - name: Remove temporary AD join script
+      ansible.builtin.file:
+        path: "/tmp/{{ ad_join_script }}"
+        state: absent
+      when: ad_join_script | length > 0
+      ignore_errors: true

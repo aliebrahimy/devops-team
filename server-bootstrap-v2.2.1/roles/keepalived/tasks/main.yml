@@ -1,0 +1,261 @@
+---
+# Ensure interface facts are available even when the calling play disabled fact gathering.
+- name: Gather IPv4 interface facts for Keepalived
+  ansible.builtin.setup:
+    gather_subset:
+      - '!all'
+      - network
+
+# Install the VRRP daemon before any load-balancer checks can stop this role.
+- name: Install Keepalived package
+  ansible.builtin.package:
+    name: keepalived
+    state: present
+
+- name: Read IPv4 address and netmask from the selected interface
+  ansible.builtin.set_fact:
+    keepalived_interface_ipv4_address: >-
+      {{ ansible_facts[srvb_keepalived_interface].ipv4.address | default('') }}
+    keepalived_interface_ipv4_netmask: >-
+      {{ ansible_facts[srvb_keepalived_interface].ipv4.netmask | default('') }}
+
+- name: Debug Keepalived prefix inputs
+  ansible.builtin.debug:
+    msg:
+      - "Interface netmask={{ keepalived_interface_ipv4_netmask }}"
+      - "Explicit VIP prefix={{ srvb_keepalived_vip_prefix | default('UNDEFINED', true) }}"
+      - "Prefix detection: Python ipaddress (effective prefix is shown below)"
+
+- name: Calculate VIP prefix from interface netmask
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - >-
+        import ipaddress,sys;
+        print(ipaddress.IPv4Network('0.0.0.0/' + sys.argv[1]).prefixlen)
+      - "{{ keepalived_interface_ipv4_netmask }}"
+  register: keepalived_calculated_prefix
+  changed_when: false
+  when: srvb_keepalived_vip_prefix | default('', true) | string | trim | length == 0
+
+- name: Resolve effective Keepalived VIP prefix
+  ansible.builtin.set_fact:
+    keepalived_effective_vip_prefix: >-
+      {{
+        srvb_keepalived_vip_prefix | string | trim
+        if srvb_keepalived_vip_prefix is defined
+           and srvb_keepalived_vip_prefix | string | trim | length > 0
+        else keepalived_calculated_prefix.stdout | trim
+      }}
+
+- name: Validate selected interface IPv4 address and netmask
+  ansible.builtin.assert:
+    that:
+      - keepalived_interface_ipv4_address | trim | length > 0
+      - keepalived_interface_ipv4_netmask | trim | length > 0
+      - keepalived_effective_vip_prefix is match('^[0-9]+$')
+      - keepalived_effective_vip_prefix | int >= 1
+      - keepalived_effective_vip_prefix | int <= 32
+    fail_msg: >-
+      Could not determine a valid IPv4 address/netmask on interface {{ srvb_keepalived_interface }}.
+      Detected address={{ keepalived_interface_ipv4_address | default('unknown') }},
+      netmask={{ keepalived_interface_ipv4_netmask | default('unknown') }}.
+      Verify interface facts or set srvb_keepalived_vip_prefix explicitly in AWX.
+
+- name: Display detected Keepalived interface network
+  ansible.builtin.debug:
+    msg: >-
+      Interface={{ srvb_keepalived_interface }},
+      address={{ keepalived_interface_ipv4_address }},
+      netmask={{ keepalived_interface_ipv4_netmask }},
+      VIP prefix=/{{ keepalived_effective_vip_prefix }}
+
+# Validate IPv4 values with Python's standard library. This avoids relying on
+# the collection filter, while leaving VIP-prefix detection above unchanged.
+- name: Validate Keepalived IPv4 addresses with Python ipaddress
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "import ipaddress, sys; [ipaddress.IPv4Address(value) for value in sys.argv[1:]]"
+      - "{{ srvb_keepalived_vip | default('') | string }}"
+      - "{{ srvb_keepalived_lb1_ip | default('') | string }}"
+      - "{{ srvb_keepalived_lb2_ip | default('') | string }}"
+  register: keepalived_ipv4_validation
+  changed_when: false
+  failed_when: false
+
+- name: Debug Keepalived IPv4 validation inputs
+  ansible.builtin.debug:
+    msg:
+      - "VIP={{ srvb_keepalived_vip | default('UNDEFINED') | to_json }}"
+      - "LB1={{ srvb_keepalived_lb1_ip | default('UNDEFINED') | to_json }}"
+      - "LB2={{ srvb_keepalived_lb2_ip | default('UNDEFINED') | to_json }}"
+      - "Validation RC={{ keepalived_ipv4_validation.rc | default('UNDEFINED') }}"
+      - "Validation STDERR={{ keepalived_ipv4_validation.stderr | default('') }}"
+      - "Validation STDOUT={{ keepalived_ipv4_validation.stdout | default('') }}"  
+
+- name: Validate required Keepalived inputs
+  ansible.builtin.assert:
+    that:
+      - srvb_keepalived_vip is defined
+      - srvb_keepalived_lb1_ip is defined
+      - srvb_keepalived_lb2_ip is defined
+      - keepalived_ipv4_validation.rc == 0
+      - srvb_keepalived_lb1_ip != srvb_keepalived_lb2_ip
+      - srvb_keepalived_vip not in [srvb_keepalived_lb1_ip, srvb_keepalived_lb2_ip]
+      - srvb_keepalived_virtual_router_id | int >= 1
+      - srvb_keepalived_virtual_router_id | int <= 255
+      - keepalived_effective_vip_prefix | int >= 1
+      - keepalived_effective_vip_prefix | int <= 32
+    fail_msg: >-
+      Provide valid IPv4 values for srvb_keepalived_vip, srvb_keepalived_lb1_ip and
+      srvb_keepalived_lb2_ip. The three addresses must be distinct, and the VRID
+      must be between 1 and 255. VIP prefix detection is handled separately
+      from the interface netmask or an explicit srvb_keepalived_vip_prefix.
+
+- name: Determine local load balancer address
+  set_fact:
+    keepalived_local_ip: "{{ target_ip | default(ansible_host | default(ansible_default_ipv4.address)) }}"
+
+- name: Ensure this host is one of the two load balancers
+  assert:
+    that:
+      - keepalived_local_ip in [srvb_keepalived_lb1_ip, srvb_keepalived_lb2_ip]
+    fail_msg: "This target ({{ keepalived_local_ip }}) is not one of the two provided load balancers."
+
+- name: Resolve peer and VRRP priority
+  set_fact:
+    keepalived_peer_ip: "{{ srvb_keepalived_lb2_ip if keepalived_local_ip == srvb_keepalived_lb1_ip else srvb_keepalived_lb1_ip }}"
+    keepalived_node_state: "{{ 'MASTER' if keepalived_local_ip == srvb_keepalived_master_ip else 'BACKUP' }}"
+    keepalived_node_priority: "{{ srvb_keepalived_master_priority if keepalived_local_ip == srvb_keepalived_master_ip else srvb_keepalived_backup_priority }}"
+
+- name: Gather service facts for load balancer detection
+  service_facts:
+
+# Detect installed/known service units, not only running services. A stopped
+# load balancer must not prevent Keepalived from being installed/configured.
+- name: Detect installed load balancer services
+  ansible.builtin.set_fact:
+    keepalived_detected_services: >-
+      {{
+        ['openresty', 'nginx', 'haproxy']
+        | select('in',
+            (ansible_facts.services | dict2items
+             | map(attribute='key')
+             | map('regex_replace', '[.]service$', '')
+             | list))
+        | list
+      }}
+
+- name: Require one detected load balancer or an explicit override
+  ansible.builtin.assert:
+    that:
+      - >-
+        (srvb_keepalived_lb_type | default('') in ['openresty', 'nginx', 'haproxy'])
+        or (keepalived_detected_services | length == 1)
+    fail_msg: >-
+      Detected installed load balancer services: {{ keepalived_detected_services }}.
+      Specify srvb_keepalived_lb_type when detection is ambiguous or no service unit was detected.
+
+- name: Select load balancer type
+  ansible.builtin.set_fact:
+    keepalived_selected_lb: >-
+      {{
+        srvb_keepalived_lb_type
+        if srvb_keepalived_lb_type | default('') in ['openresty', 'nginx', 'haproxy']
+        else keepalived_detected_services | first
+      }}
+
+- name: Ensure selected load balancer service exists
+  ansible.builtin.assert:
+    that:
+      - keepalived_selected_lb in keepalived_detected_services
+    fail_msg: >-
+      Selected load balancer service {{ keepalived_selected_lb }} was not found.
+      Install it first or select a supported installed service using srvb_keepalived_lb_type.
+
+# Normalize the optional form input. Preferred input is a YAML list:
+# srvb_keepalived_check_ports: [80, 443]
+# A comma-separated string such as "80,443" is also accepted.
+- name: Normalize Keepalived health check port input
+  set_fact:
+    keepalived_check_ports_raw: >-
+      {{
+        (
+          srvb_keepalived_check_ports.split(',')
+          if srvb_keepalived_check_ports is string
+          else
+          (
+            srvb_keepalived_check_ports
+            if srvb_keepalived_check_ports is sequence
+            else [srvb_keepalived_check_ports]
+          )
+        )
+        | map('string')
+        | map('trim')
+        | reject('equalto', '')
+        | list
+      }}
+
+- name: Validate Keepalived health check port values
+  assert:
+    that:
+      - item is match('^[0-9]+$')
+      - item | int >= 1
+      - item | int <= 65535
+    fail_msg: "Invalid Keepalived health check port '{{ item }}'. Use TCP ports from 1 to 65535."
+  loop: "{{ keepalived_check_ports_raw }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Set effective Keepalived health check ports
+  set_fact:
+    keepalived_effective_check_ports: >-
+      {{
+        (keepalived_check_ports_raw | map('int') | unique | list)
+        if keepalived_check_ports_raw | length > 0
+        else [443]
+      }}
+
+- name: Install health check script
+  template:
+    src: check_lb.sh.j2
+    dest: /usr/local/sbin/check_keepalived_lb.sh
+    owner: root
+    group: root
+    mode: '0755'
+  notify: Restart keepalived
+
+- name: Install Keepalived configuration
+  template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+    validate: 'keepalived -t -f %s'
+  notify: Restart keepalived
+
+- name: Validate Keepalived configuration
+  command: keepalived -t -f /etc/keepalived/keepalived.conf
+  changed_when: false
+
+- name: Enable and start Keepalived
+  service:
+    name: keepalived
+    enabled: true
+    state: started
+
+- name: Apply pending Keepalived configuration changes
+  meta: flush_handlers
+
+- name: Verify Keepalived service is running
+  command: systemctl is-active keepalived
+  changed_when: false
+
+- name: Report Keepalived configuration
+  debug:
+    msg: "LB={{ keepalived_selected_lb }} local={{ keepalived_local_ip }} peer={{ keepalived_peer_ip }} role={{ keepalived_node_state }} VIP={{ srvb_keepalived_vip }}/{{ keepalived_effective_vip_prefix }} interface={{ srvb_keepalived_interface }}"

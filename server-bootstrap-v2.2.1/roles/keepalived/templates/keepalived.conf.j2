@@ -1,0 +1,36 @@
+! Managed by Ansible. LB={{ keepalived_selected_lb }} node={{ keepalived_local_ip }}
+global_defs {
+    enable_script_security
+    script_user root
+}
+
+vrrp_script check_lb {
+    script "/usr/local/sbin/check_keepalived_lb.sh"
+    interval {{ srvb_keepalived_check_interval }}
+    timeout {{ srvb_keepalived_check_timeout }}
+    rise {{ srvb_keepalived_check_rise }}
+    fall {{ srvb_keepalived_check_fall }}
+    weight 0
+}
+
+vrrp_instance {{ srvb_keepalived_instance_name }} {
+    state {{ keepalived_node_state }}
+    interface {{ srvb_keepalived_interface }}
+    virtual_router_id {{ srvb_keepalived_virtual_router_id }}
+    priority {{ keepalived_node_priority }}
+    advert_int 1
+    unicast_src_ip {{ keepalived_local_ip }}
+    unicast_peer {
+        {{ keepalived_peer_ip }}
+    }
+    garp_master_delay 10
+    garp_master_repeat 5
+    garp_master_refresh 60
+    virtual_ipaddress {
+        {{ srvb_keepalived_vip }}/{{ keepalived_effective_vip_prefix }} dev {{ srvb_keepalived_interface }}
+    }
+    # The primary VRRP interface is tracked implicitly.
+    track_script {
+        check_lb
+    }
+}

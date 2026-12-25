@@ -1,0 +1,76 @@
+global
+    log /dev/log local0
+    log /dev/log local1 notice
+    chroot /var/lib/haproxy
+    stats socket {{ haproxy_stats_socket }} mode 660 level admin expose-fd listeners
+    stats timeout 30s
+    user haproxy
+    group haproxy
+    daemon
+    maxconn {{ haproxy_maxconn }}
+    ca-base /etc/ssl/certs
+    crt-base /etc/ssl/private
+    ssl-default-bind-options ssl-min-ver {{ haproxy_ssl_min_version }} no-tls-tickets
+
+defaults
+    log global
+    mode http
+    option httplog
+    option dontlognull
+    option redispatch
+    retries 3
+    timeout connect {{ haproxy_timeout_connect }}
+    timeout client {{ haproxy_timeout_client }}
+    timeout server {{ haproxy_timeout_server }}
+    timeout http-request {{ haproxy_http_request_timeout }}
+    timeout http-keep-alive 5s
+
+frontend http_in
+    bind {{ haproxy_bind_address | default('*') }}:{{ haproxy_bind_port | default(80) }}{% if haproxy_ssl_enabled | default(false) | bool %} ssl crt {{ haproxy_ssl_cert_dir }}/{{ haproxy_ssl_cert_name }}{% endif %}
+
+    mode http
+    option http-server-close
+
+{% if haproxy_ssl_enabled | default(false) | bool %}
+    http-request set-header X-Forwarded-Proto https
+{% else %}
+    http-request set-header X-Forwarded-Proto http
+{% endif %}
+
+    capture request header X-Forwarded-For len 128
+
+    log-format "status=%ST request_time=%Tr client=%ci request=%{+Q}r upstream_addr=%si:%sp http_x_forwarded_for=%{+Q}[capture.req.hdr(0)]"
+
+{% for backend in haproxy_backends %}
+    acl is_{{ backend.name }} hdr(host) -i {{ backend.domain }}
+    use_backend {{ backend.name }}_backend if is_{{ backend.name }}
+{% endfor %}
+
+    default_backend {{ haproxy_default_backend }}_backend
+
+{% for app in haproxy_backends %}
+backend {{ app.name }}_backend
+    mode http
+    balance {{ app.balance | default('roundrobin') }}
+    option httpchk
+    http-check send meth GET uri {{ app.health_path | default('/') }} ver HTTP/1.1 hdr Host {{ app.health_host | default(app.domain) }}
+    http-check expect rstatus {{ app.health_expect | default('(2|3)[0-9][0-9]') }}
+    default-server inter 5s fall 3 rise 2
+{% if app.sticky | default(false) | bool %}
+    cookie SERVERID insert indirect nocache
+{% endif %}
+{% for server in app.servers %}
+    server {{ server.name }} {{ server.address }}:{{ server.port }} check{% if app.backend_ssl | default(false) | bool %} ssl{% if app.backend_ssl_verify | default(true) | bool %} verify required ca-file {{ app.backend_ca_file }}{% else %} verify none{% endif %}{% endif %}{% if app.sticky | default(false) | bool %} cookie {{ server.name }}{% endif %}{% if server.backup | default(false) | bool %} backup{% endif %}
+{% endfor %}
+
+{% endfor %}
+{% if haproxy_stats_enabled | bool %}
+frontend stats
+    bind {{ haproxy_stats_bind }}
+    mode http
+    stats enable
+    stats uri {{ haproxy_stats_uri }}
+    stats refresh 10s
+    stats show-node
+    stats hide-version
+{% endif %}

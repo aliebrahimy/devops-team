@@ -1,0 +1,158 @@
+---
+- name: Validate platform and configuration
+  assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_os_family in ['RedHat', 'Debian', 'Suse']
+      - haproxy_backends | length > 0
+      - haproxy_default_backend | length > 0
+      - haproxy_default_backend in (haproxy_backends | map(attribute='name') | list)
+      - haproxy_backends | map(attribute='name') | list | unique | length == haproxy_backends | length
+      - haproxy_backends | map(attribute='domain') | list | unique | length == haproxy_backends | length
+    fail_msg: 'Unsupported OS or invalid HAProxy backend configuration.'
+  when: haproxy_manage_config | bool
+
+- name: Install or upgrade HAProxy from configured company repository
+  package:
+    name: haproxy
+    state: "{{ haproxy_package_state }}"
+  when: haproxy_install | bool
+  notify: Restart HAProxy
+
+- name: Install rsyslog and logrotate from configured repository
+  package:
+    name:
+      - rsyslog
+      - logrotate
+    state: present
+  when: haproxy_manage_rsyslog | bool
+
+- name: Detect conventional syslog service account
+  ansible.builtin.getent:
+    database: passwd
+    key: syslog
+    fail_key: false
+  register: haproxy_syslog_account
+  when: haproxy_manage_rsyslog | bool
+
+- name: Create HAProxy log directory
+  file:
+    path: "{{ haproxy_log_dir }}"
+    state: directory
+    owner: "{{ haproxy_log_owner | default('syslog' if (haproxy_syslog_account.ansible_facts.getent_passwd | default({})).get('syslog') else 'root') }}"
+    group: root
+    mode: '0755'
+  when: haproxy_manage_rsyslog | bool
+
+- name: Create HAProxy certificates directory
+  file:
+    path: "{{ haproxy_ssl_cert_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  when:
+    - haproxy_manage_config | bool
+    - haproxy_ssl_enabled | default(false) | bool
+
+- name: Copy TLS certificate and private key bundle when provided
+  copy:
+    src: "{{ haproxy_ssl_cert_source }}"
+    dest: "{{ haproxy_ssl_cert_dir }}/{{ haproxy_ssl_cert_name }}"
+    owner: root
+    group: root
+    mode: '0600'
+    backup: true
+  no_log: true
+  when:
+    - haproxy_manage_config | bool
+    - haproxy_ssl_enabled | default(false) | bool
+    - haproxy_ssl_cert_source | length > 0
+    - haproxy_ssl_cert_name | length > 0
+  notify: Reload HAProxy
+
+- name: Validate configured certificate path
+  stat:
+    path: "{{ haproxy_ssl_cert_dir }}/{{ haproxy_ssl_cert_name }}"
+  register: haproxy_certificate
+  when:
+    - haproxy_manage_config | bool
+    - haproxy_ssl_enabled | default(false) | bool
+
+- name: Require certificate bundle
+  assert:
+    that:
+      - haproxy_ssl_cert_name | length > 0
+      - haproxy_certificate.stat.isreg | default(false)
+    fail_msg: 'Provide a combined PEM certificate/key in haproxy_ssl_cert_dir.'
+  when:
+    - haproxy_manage_config | bool
+    - haproxy_ssl_enabled | default(false) | bool
+
+- name: Check existing rsyslog imuxsock socket setup
+  shell: |
+    grep -RE --exclude=49-haproxy.conf 'AddUnixListenSocket|Socket=.*haproxy/dev/log' /etc/rsyslog.conf /etc/rsyslog.d 2>/dev/null || true
+  register: haproxy_existing_socket
+  changed_when: false
+  when: haproxy_manage_rsyslog | bool
+
+- name: Deploy rsyslog rules
+  template:
+    src: 49-haproxy.conf.j2
+    dest: /etc/rsyslog.d/49-haproxy.conf
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+  notify: Restart rsyslog
+  when: haproxy_manage_rsyslog | bool
+
+- name: Validate rsyslog configuration
+  command: rsyslogd -N1
+  changed_when: false
+  when: haproxy_manage_rsyslog | bool
+
+- name: Deploy logrotate configuration
+  template:
+    src: haproxy-logrotate.j2
+    dest: /etc/logrotate.d/haproxy-custom
+    owner: root
+    group: root
+    mode: '0644'
+  when: haproxy_manage_logrotate | bool
+
+- name: Ensure HAProxy config directory exists
+  file:
+    path: /etc/haproxy
+    state: directory
+    mode: '0755'
+  when: haproxy_manage_config | bool
+
+- name: Render and validate HAProxy configuration before installation
+  template:
+    src: haproxy.cfg.j2
+    dest: "{{ haproxy_config_path }}"
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+    validate: 'haproxy -c -f %s'
+  notify: Reload HAProxy
+  when: haproxy_manage_config | bool
+
+- name: Enable and start rsyslog
+  service:
+    name: rsyslog
+    enabled: true
+    state: started
+  when: haproxy_manage_rsyslog | bool
+
+- name: Enable and start HAProxy
+  service:
+    name: "{{ haproxy_service_name }}"
+    enabled: true
+    state: started
+  when: haproxy_manage_service | bool
+
+- name: Apply pending configuration changes
+  meta: flush_handlers

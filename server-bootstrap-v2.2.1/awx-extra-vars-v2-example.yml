@@ -1,0 +1,96 @@
+request_v2:
+  api_version: '2.0'
+  request:
+    project_name: lab-web
+    execution_mode: plan
+    requested_by: awx-user
+    change_ticket: ''
+    preflight: offline
+  connection:
+    ansible_user: root
+    privilege_mode: direct_root
+  targets:
+  - target_ip: 192.0.2.11
+    hostname:
+      mode: manual
+      value: web01
+    stack: nginx
+    server_description: Lab WEB master
+    operations:
+    - set-hostname
+    - install-nginx
+    - lvm
+    - zabbix-config-for-nginx
+    topology:
+      ha_group: web-ha-01
+      ha_role: master
+    profiles:
+      monitoring: web-monitoring
+  - target_ip: 192.0.2.12
+    hostname:
+      mode: manual
+      value: web02
+    stack: nginx
+    server_description: Lab WEB backup
+    operations:
+    - set-hostname
+    - install-nginx
+    - zabbix-config-for-nginx
+    topology:
+      ha_group: web-ha-01
+      ha_role: backup
+    profiles:
+      monitoring: web-monitoring
+  topology:
+    ha_groups:
+    - id: web-ha-01
+      service: nginx
+      members:
+        master: 192.0.2.11
+        backup: 192.0.2.12
+      keepalived:
+        enabled: true
+        vip: 192.0.2.10
+        vrid: 51
+        check_ports:
+        - 443
+      synchronization:
+        enabled: true
+        paths:
+        - /etc/nginx/conf.d/
+  profiles:
+    monitoring:
+    - id: web-monitoring
+      type: nginx
+      agent:
+        port: 10052
+      socket_checks:
+      - name: https
+        host: 127.0.0.1
+        port: 443
+      nginx:
+        uri_checks: []
+  storage_profiles:
+  - id: standard-linux-storage
+    volume_groups:
+    - vg_name: vg_opt
+      logical_volumes:
+      - lv_name: lv_opt
+        size: 100%FREE
+        filesystem: xfs
+        mount_point: /opt
+  storage_plans:
+  - target_ip: 192.0.2.11
+    profile: standard-linux-storage
+    overrides:
+      volume_groups:
+        vg_opt:
+          physical_volumes:
+          - /dev/sdf
+  security:
+    apply_acknowledgement: false
+    lvm_wipe_acknowledgement: false
+    sshconfig_acknowledgement: false
+  operations_policy:
+    fail_on_unassigned_operation: true
+    fail_on_partial_execution: true

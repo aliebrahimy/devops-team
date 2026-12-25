@@ -1,0 +1,38 @@
+---
+- import_playbook: playbooks/validate.yml
+- import_playbook: playbooks/plan.yml
+- import_playbook: playbooks/apply.yml
+- name: Publish results before enforcing the job policy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tags: always
+  tasks:
+    - name: Assemble per-host outcomes
+      ansible.builtin.set_fact:
+        bootstrap_results: "{{ request_v2 | default({}) | v21_report(sb, hostvars, preflight_problem, controller_log) }}"
+    - name: Publish machine-readable summary
+      ansible.builtin.set_stats:
+        data:
+          bootstrap_results: "{{ bootstrap_results }}"
+          bootstrap_v2_summary: "{{ bootstrap_results }}"
+          bootstrap_v2_selected_operations: "{{ sb.ops | default([]) }}"
+          bootstrap_audit: "{{ sb.audit | default({}) }}"
+          bootstrap_warnings: "{{ sb.warnings | default([]) }}"
+        per_host: false
+    - name: Display per-host report
+      ansible.builtin.debug:
+        var: bootstrap_results
+    - name: Enforce policy after publishing results
+      ansible.builtin.assert:
+        that:
+          - sb.valid
+          - not preflight_problem
+          - not (controller_failed | default(false))
+          - "'VALIDATION_FAILED' not in outcomes"
+          - "'FAILED' not in outcomes or (not sb.policy.fail_on_partial_execution and 'SUCCESS' in outcomes)"
+          - "'PARTIAL_FAILURE' not in outcomes or not sb.policy.fail_on_partial_execution"
+        fail_msg: Bootstrap incomplete. See bootstrap_results.
+      vars:
+        outcomes: "{{ bootstrap_results | map(attribute='status') | list }}"

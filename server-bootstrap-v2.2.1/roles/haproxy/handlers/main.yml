@@ -1,0 +1,17 @@
+---
+- name: Restart rsyslog
+  service:
+    name: rsyslog
+    state: restarted
+
+- name: Restart HAProxy
+  service:
+    name: "{{ haproxy_service_name }}"
+    state: restarted
+  when: haproxy_manage_service | bool
+
+- name: Reload HAProxy
+  service:
+    name: "{{ haproxy_service_name }}"
+    state: reloaded
+  when: haproxy_manage_service | bool

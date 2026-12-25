@@ -1,0 +1,88 @@
+upstream server_array {
+    least_conn;
+    	 server 127.0.0.1:8080;
+}
+
+log_format bootstrap_monitor '$remote_addr - $remote_user [$time_local] "$request" '
+                             '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
+                             'request_time=$request_time';
+
+log_format apm 'time="$time_local" '
+               'client=$remote_addr '
+               'method=$request_method '
+               'request="$request" '
+               'request_length=$request_length '
+               'status=$status '
+               'bytes_sent=$bytes_sent '
+               'body_bytes_sent=$body_bytes_sent '
+               'referer=$http_referer '
+               'user_agent=$http_user_agent '
+               'upstream_addr=$upstream_addr '
+               'upstream_status=$upstream_status '
+               'request_time=$request_time '
+               'upstream_response_time=$upstream_response_time '
+               'http_x_forwarded_for=$http_x_forwarded_for '
+               'upstream_connect_time=$upstream_connect_time '
+               'upstream_header_time=$upstream_header_time '
+               'http_cookie=$http_cookie ';
+
+log_format apm1 'time="$time_local" '
+               'client=$remote_addr '
+               'method=$request_method '
+               'request="$request" '
+               'request_length=$request_length '
+               'status=$status '
+               'bytes_sent=$bytes_sent '
+               'body_bytes_sent=$body_bytes_sent '
+               'referer=$http_referer '
+               'user_agent=$http_user_agent '
+               'upstream_addr=$upstream_addr '
+               'upstream_status=$upstream_status '
+               'request_time=$request_time '
+               'upstream_response_time=$upstream_response_time '
+               'http_x_forwarded_for=$http_x_forwarded_for '
+               'upstream_connect_time=$upstream_connect_time '
+               'upstream_header_time=$upstream_header_time '
+               'message_body="$request_body" ';
+
+
+server {
+    listen 9080;
+    server_name _;
+    ignore_invalid_headers off;
+    client_max_body_size 0;
+    add_header X-Frame-Options "DENY" always;
+
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 500;
+    proxy_connect_timeout 500;
+    proxy_send_timeout 500;
+    send_timeout 300;
+    disable_symlinks off;
+
+    location / {
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_http_version 1.1;
+        proxy_connect_timeout 500;
+        chunked_transfer_encoding off;
+        real_ip_header X-Real-IP;
+        proxy_set_header X-NginX-Proxy true;
+        proxy_pass http://server_array;
+        access_log                {{ nginx_log_dir | default('/opt/nginx/logs') }}/access.log bootstrap_monitor;
+        access_log syslog:server=172.29.132.19:514 apm;
+    }
+
+    location /nginx_status {
+        stub_status on;
+        access_log syslog:server=172.29.132.19:514 apm;
+        access_log {{ nginx_log_dir | default('/opt/nginx/logs') }}/access.log bootstrap_monitor;
+        allow 127.0.0.1;
+        deny all;
+    }
+}
+

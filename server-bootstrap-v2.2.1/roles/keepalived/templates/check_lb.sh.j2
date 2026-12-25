@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+
+systemctl is-active --quiet {{ keepalived_selected_lb }} || exit 1
+
+pid=$(systemctl show -p MainPID --value {{ keepalived_selected_lb }})
+[[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1
+kill -0 "$pid" 2>/dev/null || exit 1
+
+# Every configured TCP port must be listening.
+{% for port in keepalived_effective_check_ports %}
+if ! ss -H -lnt '( sport = :{{ port }} )' | grep -q LISTEN; then
+    exit 1
+fi
+{% endfor %}
+
+exit 0

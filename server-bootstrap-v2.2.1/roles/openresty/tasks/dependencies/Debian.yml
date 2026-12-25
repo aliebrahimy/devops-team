@@ -1,0 +1,11 @@
+---
+- name: Install Debian dependencies from local deb files without network
+  shell: |
+    set -eu
+    cd {{ openresty_debian_package_dir | quote }}
+    dpkg -i ./*.deb || {
+      echo 'Offline Debian dependency installation failed; supply complete dependency closure.' >&2
+      exit 1
+    }
+  args:
+    executable: /bin/sh

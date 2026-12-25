@@ -1,0 +1,24 @@
+settings {
+    logfile = {{ lsyncd_log_path | to_json }},
+    statusFile = {{ lsyncd_status_path | to_json }},
+    statusInterval = {{ lsyncd_status_interval | int }}
+}
+
+{% for sync_path in lsyncd_effective_paths %}
+sync {
+    default.rsync,
+    source = {{ (sync_path.rstrip('/') ~ '/') | to_json }},
+    target = {{ ('root@' ~ lsyncd_backup_ip ~ ':' ~ sync_path.rstrip('/') ~ '/') | to_json }},
+    delete = {{ lsyncd_delete_mode | to_json }},
+
+    rsync = {
+        compress = true,
+        acls = true,
+        verbose = true,
+        owner = true,
+        group = true,
+        perms = true,
+        rsh = {{ ('/usr/bin/ssh -l root -i ' ~ lsyncd_key_path ~ ' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new') | to_json }}
+    }
+}
+{% endfor %}

@@ -1,0 +1,432 @@
+---
+- name: Configure fixed-direction Lsyncd pair
+  block:
+    - name: Validate Lsyncd Master and Backup inputs
+      ansible.builtin.assert:
+        that:
+          - lsyncd_master_ip is defined
+          - lsyncd_backup_ip is defined
+          - lsyncd_master_ip | string | trim | length > 0
+          - lsyncd_backup_ip | string | trim | length > 0
+          - lsyncd_master_ip != lsyncd_backup_ip
+          - target_ip | string == lsyncd_master_ip | string
+          - lsyncd_config_path is match('^/[a-zA-Z0-9_./-]+$')
+          - lsyncd_delete_mode in [true, false, 'running', 'startup']
+        fail_msg: >-
+          Lsyncd must run on the configured Master. Provide different
+          lsyncd_master_ip and lsyncd_backup_ip values.
+
+    - name: Gather service facts on Lsyncd Master
+      ansible.builtin.service_facts:
+
+    - name: Gather service facts on Lsyncd Backup
+      ansible.builtin.service_facts:
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+      delegate_facts: true
+      register: lsyncd_backup_service_result
+
+    - name: Detect active supported load balancers on both nodes
+      ansible.builtin.set_fact:
+        lsyncd_detected_services: >-
+          {{ lsyncd_service_candidates | select('in',
+             (ansible_facts.services | dict2items | selectattr('value.state', 'equalto', 'running')
+              | map(attribute='key') | map('regex_replace', '[.]service$', '') | list)) | list }}
+        lsyncd_backup_detected_services: >-
+          {{ lsyncd_service_candidates | select('in',
+             (lsyncd_backup_service_result.ansible_facts.services | dict2items
+              | selectattr('value.state', 'equalto', 'running')
+              | map(attribute='key') | map('regex_replace', '[.]service$', '') | list)) | list }}
+
+    - name: Require matching load balancer services on Master and Backup
+      ansible.builtin.assert:
+        that:
+          - lsyncd_lb_type in ['auto'] + lsyncd_service_candidates
+          - >-
+            (lsyncd_lb_type == 'auto' and lsyncd_detected_services | length == 1
+            and lsyncd_backup_detected_services == lsyncd_detected_services)
+            or (lsyncd_lb_type != 'auto' and lsyncd_lb_type in lsyncd_detected_services
+            and lsyncd_lb_type in lsyncd_backup_detected_services)
+        fail_msg: >-
+          Refusing to sync incompatible or ambiguous load balancers.
+          Master {{ lsyncd_master_ip }}: {{ lsyncd_detected_services }};
+          Backup {{ lsyncd_backup_ip }}: {{ lsyncd_backup_detected_services }}.
+          Both must run the same selected service. For multiple running services,
+          specify lsyncd_lb_type explicitly.
+
+    - name: Resolve load balancer type
+      ansible.builtin.set_fact:
+        lsyncd_selected_lb: "{{ lsyncd_detected_services | first if lsyncd_lb_type == 'auto' else lsyncd_lb_type }}"
+
+    - name: Validate custom path input
+      ansible.builtin.assert:
+        that:
+          - lsyncd_custom_paths is sequence
+          - lsyncd_custom_paths is not string
+          - lsyncd_custom_paths is not mapping
+        fail_msg: "lsyncd_custom_paths must be a list of path objects or strings."
+
+    - name: Validate each custom path
+      ansible.builtin.assert:
+        that:
+          - item is string or (item is mapping and item.path is defined and item.path is string)
+          - (item if item is string else item.path) | trim | length > 0
+        fail_msg: "Each custom Lsyncd path must be a nonempty string or {path: /absolute/path}."
+      loop: "{{ lsyncd_custom_paths }}"
+
+    - name: Normalize custom path input
+      ansible.builtin.set_fact:
+        lsyncd_normalized_custom_paths: []
+
+    - name: Collect custom path input
+      ansible.builtin.set_fact:
+        lsyncd_normalized_custom_paths: "{{ lsyncd_normalized_custom_paths + [item if item is string else item.path] }}"
+      loop: "{{ lsyncd_custom_paths }}"
+
+    - name: Inspect optional paths on Master
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ lsyncd_optional_paths[lsyncd_selected_lb] | default([]) }}"
+      register: lsyncd_optional_stats
+
+    - name: Build requested sync path list
+      ansible.builtin.set_fact:
+        lsyncd_requested_paths: >-
+          {{ lsyncd_default_paths[lsyncd_selected_lb]
+             + (lsyncd_optional_stats.results | selectattr('stat.isdir', 'defined')
+                | selectattr('stat.isdir', 'equalto', true) | map(attribute='item') | list)
+             + lsyncd_normalized_custom_paths }}
+
+    - name: Normalize sync paths and remove duplicates
+      ansible.builtin.set_fact:
+        lsyncd_effective_paths: "{{ lsyncd_requested_paths | map('trim') | map('regex_replace', '/+$', '') | map('regex_replace', '^$', '/') | unique | list }}"
+
+    - name: Require at least one sync path
+      ansible.builtin.assert:
+        that:
+          - lsyncd_effective_paths | length > 0
+        fail_msg: No default or custom Lsyncd paths were configured.
+
+    - name: Validate sync paths are safe absolute directories
+      ansible.builtin.assert:
+        that:
+          - item.startswith('/')
+          - item != '/'
+          - "'..' not in item.split('/')"
+          - "'.' not in item.split('/')"
+          - "'//' not in item"
+        fail_msg: "Unsafe Lsyncd path '{{ item }}'. Use an absolute directory other than / and do not use .. components."
+      loop: "{{ lsyncd_effective_paths }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Inspect normalized custom source directories on Master
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ lsyncd_normalized_custom_paths | map('trim') | map('regex_replace', '/+$', '') | unique | list }}"
+      register: lsyncd_custom_source_stats
+
+    - name: Ensure missing custom Lsyncd source directories exist
+      ansible.builtin.file:
+        path: "{{ item.item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: "{{ lsyncd_custom_source_stats.results }}"
+      when: not item.stat.exists
+
+    - name: Inspect every source path on Master
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ lsyncd_effective_paths }}"
+      loop_control:
+        label: "{{ item }}"
+      register: lsyncd_source_stats  
+
+    - name: Fail when a configured source path is missing or is not a directory
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isdir
+        fail_msg: "Lsyncd source path '{{ item.item }}' does not exist or is not a directory on Master."
+      loop: "{{ lsyncd_source_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Verify default service paths exist on Backup
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ lsyncd_default_paths[lsyncd_selected_lb] }}"
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+      register: lsyncd_backup_core_paths
+
+    - name: Require compatible destination layout on Backup
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isdir | default(false)
+        fail_msg: "Required LB directory '{{ item.item }}' is missing on Backup; verify package/prefix or override lsyncd_default_paths."
+      loop: "{{ lsyncd_backup_core_paths.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Stop and disable pre-existing Lsyncd on Backup
+      ansible.builtin.systemd_service:
+        name: lsyncd
+        state: stopped
+        enabled: false
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+      when: >-
+        'lsyncd.service' in
+        lsyncd_backup_service_result.ansible_facts.services
+        or
+        'lsyncd' in
+        lsyncd_backup_service_result.ansible_facts.services
+
+    - name: Stop pre-existing Lsyncd on Master before replacing configuration
+      ansible.builtin.systemd_service:
+        name: lsyncd
+        state: stopped
+        enabled: false
+      when: >-
+        'lsyncd.service' in ansible_facts.services
+        or
+        'lsyncd' in ansible_facts.services        
+
+    - name: Gather distribution facts on Master
+      ansible.builtin.setup:
+        filter: ansible_os_family
+
+    - name: Install Lsyncd, rsync and Lua on Debian family without automatic startup
+      ansible.builtin.apt:
+        name: [lsyncd, rsync, lua5.3]
+        state: present
+        policy_rc_d: 101
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Install Lsyncd, rsync and Lua on other distributions
+      ansible.builtin.package:
+        name: [lsyncd, rsync, lua]
+        state: present
+      when: ansible_facts.os_family != 'Debian'
+
+    - name: Check whether rsync is already installed on Backup
+      ansible.builtin.command:
+        argv:
+          - /bin/sh
+          - -c
+          - command -v rsync >/dev/null 2>&1
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+      register: lsyncd_backup_rsync_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install rsync on Backup when missing
+      ansible.builtin.raw: |
+        set -eu
+
+        if command -v apt-get >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y rsync
+        elif command -v dnf >/dev/null 2>&1; then
+          dnf install -y rsync
+        elif command -v yum >/dev/null 2>&1; then
+          yum install -y rsync
+        elif command -v zypper >/dev/null 2>&1; then
+          zypper --non-interactive install rsync
+        elif command -v microdnf >/dev/null 2>&1; then
+          microdnf install -y rsync
+        elif command -v apk >/dev/null 2>&1; then
+          apk add --no-cache rsync
+        else
+          echo "ERROR: No supported package manager found on Backup." >&2
+          exit 1
+        fi
+
+        command -v rsync >/dev/null 2>&1
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+      when: lsyncd_backup_rsync_check.rc != 0
+      register: lsyncd_backup_rsync_install
+      changed_when: lsyncd_backup_rsync_check.rc != 0
+
+    - name: Ensure root SSH directory exists on Master
+      ansible.builtin.file:
+        path: /root/.ssh
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Generate dedicated Ed25519 key pair on Master when absent
+      community.crypto.openssh_keypair:
+        path: "{{ lsyncd_key_path }}"
+        type: ed25519
+        owner: root
+        group: root
+        mode: '0600'
+        comment: "lsyncd-{{ lsyncd_master_ip }}-to-{{ lsyncd_backup_ip }}"
+      register: lsyncd_keypair
+
+    - name: Read dedicated public key from Master
+      ansible.builtin.slurp:
+        src: "{{ lsyncd_key_path }}.pub"
+      register: lsyncd_public_key_file
+
+    - name: Install Master public key in Backup root authorized_keys
+      ansible.posix.authorized_key:
+        user: root
+        key: "{{ lsyncd_public_key_file.content | b64decode }}"
+        state: present
+        manage_dir: true
+        key_options: 'from="{{ lsyncd_master_ip }}"'
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+    - name: Ensure SSH client config directory exists on Master
+      ansible.builtin.file:
+        path: /root/.ssh
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Test root SSH authentication from Master to Backup
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/ssh
+          - -i
+          - "{{ lsyncd_key_path }}"
+          - -o
+          - BatchMode=yes
+          - -o
+          - IdentitiesOnly=yes
+          - -o
+          - StrictHostKeyChecking=accept-new
+          - -o
+          - ConnectTimeout=10
+          - "root@{{ lsyncd_backup_ip }}"
+          - /usr/bin/true
+      changed_when: false
+
+    - name: Create Lsyncd configuration and log directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - "{{ lsyncd_config_path | dirname }}"
+        - "{{ lsyncd_log_path | dirname }}"
+        - "{{ lsyncd_status_path | dirname }}"
+
+    - name: Inspect destination directories on Backup
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ lsyncd_effective_paths }}"
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+      register: lsyncd_backup_paths
+
+    - name: Refuse non-directory destination paths
+      ansible.builtin.assert:
+        that:
+          - not item.stat.exists or (item.stat.isdir | default(false))
+      loop: "{{ lsyncd_backup_paths.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Create only missing destination directories on Backup
+      ansible.builtin.file:
+        path: "{{ item.item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop: "{{ lsyncd_backup_paths.results }}"
+      when: not item.stat.exists
+      delegate_to: "{{ lsyncd_backup_inventory | default(lsyncd_backup_ip) }}"
+
+    - name: Render Lsyncd configuration on Master
+      ansible.builtin.template:
+        src: lsyncd.conf.lua.j2
+        dest: "{{ lsyncd_config_path }}"
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+        validate: "{{ 'luac5.3' if ansible_facts.os_family == 'Debian' else 'luac' }} -p %s"
+      notify: Restart lsyncd
+
+    - name: Validate Lsyncd Lua configuration syntax
+      ansible.builtin.command:
+        argv:
+          - "{{ 'luac5.3' if ansible_facts.os_family == 'Debian' else 'luac' }}"
+          - -p
+          - "{{ lsyncd_config_path }}"
+      changed_when: false
+
+    - name: Ensure systemd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/lsyncd.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Pin systemd to the generated Lsyncd configuration
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lsyncd.service.d/90-server-bootstrap.conf
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+        content: |
+          [Service]
+          Type=simple
+          User=root
+          Group=root
+          PIDFile=
+          ExecStart=
+          ExecStart=/usr/bin/lsyncd -nodaemon "{{ lsyncd_config_path }}"
+      register: lsyncd_unit_override
+      notify: Restart lsyncd
+
+    - name: Reload systemd unit definitions
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: lsyncd_unit_override.changed
+
+    - name: Inspect effective systemd command before starting Lsyncd
+      ansible.builtin.command:
+        argv: [systemctl, show, -p, ExecStart, --value, lsyncd.service]
+      register: lsyncd_effective_unit
+      changed_when: false
+
+    - name: Verify systemd uses the generated configuration
+      ansible.builtin.assert:
+        that:
+          - lsyncd_config_path in lsyncd_effective_unit.stdout
+          - "'/usr/bin/lsyncd' in lsyncd_effective_unit.stdout"
+        fail_msg: "A conflicting systemd override is present; review systemctl cat lsyncd."
+
+    - name: Enable and start Lsyncd on Master
+      ansible.builtin.service:
+        name: lsyncd
+        enabled: true
+        state: started
+
+    - name: Apply pending Lsyncd configuration changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify Lsyncd service is active on Master
+      ansible.builtin.command: systemctl is-active lsyncd
+      changed_when: false
+
+    - name: Report Lsyncd configuration
+      ansible.builtin.debug:
+        msg:
+          - "Lsyncd Master: {{ lsyncd_master_ip }}"
+          - "Lsyncd Backup: {{ lsyncd_backup_ip }}"
+          - "Detected Load Balancer: {{ lsyncd_selected_lb }}"
+          - "Effective sync paths: {{ lsyncd_effective_paths }}"
+          - "Backup Load Balancer: {{ lsyncd_backup_detected_services }}"
+          - "Configuration: {{ lsyncd_config_path }}"

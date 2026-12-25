@@ -1,0 +1,6 @@
+---
+- name: Install dependencies from local Arch packages
+  shell: >-
+    pacman --noconfirm -U {{ openresty_arch_package_dir }}/*.pkg.tar.*
+  args:
+    executable: /bin/sh

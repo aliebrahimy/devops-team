@@ -1,0 +1,9 @@
+{% if haproxy_uri_mon_parsed | length > 0 %}
+{% for item in haproxy_uri_mon_parsed %}
+- uri_name: {{ item.uri_name | to_json }}
+  haproxy_log_file_path: {{ item.haproxy_log_file_path | to_json }}
+  log_format: {{ item.log_format | to_json }}
+{% endfor %}
+{% else %}
+[]
+{% endif %}

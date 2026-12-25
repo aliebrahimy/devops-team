@@ -1,0 +1,39 @@
+---
+- name: Get current proxy IDs by technical host name
+  ansible.builtin.uri:
+    url: "{{ lookup('env','ZABBIX_URL') }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ zabbix_auth.json.result }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      id: 21
+      method: host.get
+      params:
+        output: [hostid, host, proxyid, monitored_by]
+        filter:
+          host: ["{{ item.hostname }}"]
+    validate_certs: false
+  register: sb_current_proxy
+  failed_when: sb_current_proxy.json.result is not defined or sb_current_proxy.json.result | length > 1
+  when: item.ops | select('match','^zabbix-') | list | length > 0 and 'generate-hostname' not in item.ops
+  loop: "{{ sb.rows }}"
+  no_log: true
+
+- name: Resolve expected monitoring actions
+  ansible.builtin.set_fact:
+    monitoring_preview: "{{ monitoring_preview | default({}) | combine({item.item.ip: summary}) }}"
+  vars:
+    current: "{{ item.json.result | default([]) | first | default({}) }}"
+    desired: "{{ zabbix_proxies.json.result | selectattr('name','equalto',zabbix_proxy_name) | map(attribute='proxyid') | first }}"
+    summary:
+      proxy: "{{ zabbix_proxy_name }}"
+      current_proxy_id: "{{ current.proxyid | default('') }}"
+      action: >-
+        {{ 'resolve_after_generation' if 'generate-hostname' in item.item.ops else
+           ('create' if item.item.monitoring.zabbix_add | default('yes') | bool else 'skip_missing') if not current else
+           'unchanged' if (current.monitored_by | default(0) | int == 1 and current.proxyid | string == desired | string) else 'update_proxy' }}
+  loop: "{{ sb_current_proxy.results }}"
+  when: item.item.ops | select('match','^zabbix-') | list | length > 0
+  no_log: true

@@ -1,0 +1,16 @@
+[Unit]
+Description=OpenResty Web Server
+After=network.target
+
+[Service]
+Type=forking
+PIDFile={{ openresty_prefix }}/nginx/logs/nginx.pid
+ExecStartPre={{ openresty_prefix }}/bin/openresty -t -c {{ openresty_prefix }}/nginx/conf/nginx.conf
+ExecStart={{ openresty_prefix }}/bin/openresty -c {{ openresty_prefix }}/nginx/conf/nginx.conf
+ExecReload={{ openresty_prefix }}/bin/openresty -s reload
+ExecStop={{ openresty_prefix }}/bin/openresty -s quit
+PrivateTmp=true
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

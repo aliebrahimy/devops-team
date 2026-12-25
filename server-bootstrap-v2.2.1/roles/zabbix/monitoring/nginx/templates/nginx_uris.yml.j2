@@ -1,0 +1,6 @@
+{% for item in nginx_uris %}
+- uri_name: '{{ item.uri_name }}'
+  nginx_log_file_path: '{{ item.nginx_log_file_path }}'
+  log_format: '{{ item.log_format }}'
+{% endfor %}
+

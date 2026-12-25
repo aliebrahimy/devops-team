@@ -1,0 +1,46 @@
+################################   tcp   #############################################
+UserParameter=sockstat.sockets,cat /proc/net/sockstat|grep sockets|cut -d' ' -f 3
+UserParameter=sockstat.tcp.inuse,cat /proc/net/sockstat|grep TCP|cut -d' ' -f 3
+UserParameter=sockstat.tcp.orphan,cat /proc/net/sockstat|grep TCP|cut -d' ' -f 5
+UserParameter=sockstat.tcp.timewait,cat /proc/net/sockstat|grep TCP|cut -d' ' -f 7
+UserParameter=sockstat.tcp.allocated,cat /proc/net/sockstat|grep TCP|cut -d' ' -f 9
+UserParameter=sockstat.tcp.mem,cat /proc/net/sockstat|grep TCP|cut -d' ' -f 11
+UserParameter=sockstat.udp.inuse,cat /proc/net/sockstat|grep UDP:|cut -d' ' -f 3
+UserParameter=sockstat.udp.mem,cat /proc/net/sockstat|grep UDP:|cut -d' ' -f 5
+UserParameter=established.connections,ss -tan | grep ESTAB | wc -l
+UserParameter=timewait.connections,ss -tan | grep TIME-WAIT | wc -l
+UserParameter=listen.connections,ss -tan | grep LISTEN | wc -l
+UserParameter=finwait1.connections,ss -tan | grep FIN-WAIT-1 | wc -l
+UserParameter=finwait2.connections,ss -tan | grep FIN-WAIT-2 | wc -l
+UserParameter=closewait.connections,ss -tan | grep -i CLOSE-WAIT | wc -l
+UserParameter=foreign.connections,ss -tan | grep State | wc -l
+UserParameter=lastack.connections,ss -tan | grep LAST_ACK | wc -l
+UserParameter=synsent.connections,ss -tan | grep -i SYN-SENT | wc -l
+UserParameter=established.connections.db2,ss -tan | grep ESTAB | grep 50000 | wc -l
+UserParameter=timewait.connections.db2,ss -tan | grep TIME-WAIT | grep 50000 | wc -l
+UserParameter=listen.connections.db2,ss -tan | grep LISTEN | grep 50000 | wc -l
+UserParameter=finwait1.connections.db2,ss -tan | grep FIN-WAIT-1 | grep 50000 | wc -l
+UserParameter=finwait2.connections.db2,ss -tan | grep FIN-WAIT-2 | grep 50000 | wc -l
+UserParameter=closewait.connections.db2,ss -tan | grep -i CLOSE-WAIT | grep 50000 | wc -l
+UserParameter=foreign.connections.db2,ss -tan | grep State | grep 50000 | wc -l
+UserParameter=lastack.connections.db2,ss -tan | grep LAST_ACK | grep 50000 | wc -l
+UserParameter=synsent.connections.db2,ss -tan | grep -i SYN-SENT | grep 50000 | wc -l
+######################################## keepalived ############### #############################
+UserParameter=keepalived.addr.discovery[*],/etc/zabbix/scripts/keepalived/keepalived.addr.discovery.sh $1
+UserParameter=keepalived.addr.availability[*],/etc/zabbix/scripts/keepalived/keepalived.addr.availability.sh $1
+##############################################################################
+UserParameter=nfcontract.count,cat /proc/sys/net/netfilter/nf_conntrack_count
+### IO Stat ############################################################################
+UserParameter=custom.vfs.discover_disks,/etc/zabbix/scripts/IO_stat.s
+UserParameter=custom.vfs.dev.read.ops[*],awk '{print $$1}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.read.merged[*],awk '{print $$2}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.read.sectors[*],awk '{print $$3}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.read.ms[*],awk '{print $$4}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.write.ops[*],awk '{print $$5}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.write.merged[*],awk '{print $$6}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.write.sectors[*],awk '{print $$7}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.write.ms[*],awk '{print $$8}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.io.active[*],awk '{print $$9}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.io.ms[*],awk '{print $$10}' /sys/class/block/$1/stat
+UserParameter=custom.vfs.dev.weight.io.ms[*],awk '{print $$11}' /sys/class/block/$1/stat
+

@@ -1,0 +1,37 @@
+- name: Parse raw_socket_scripts to structured YAML
+  ansible.builtin.set_fact:
+    socket_scripts: "{{ raw_socket_scripts | from_yaml }}"
+
+- name: Debug parsed socket_scripts
+  debug:
+    var: socket_scripts
+
+- name: Ensure socket script directory exists
+  ansible.builtin.file:
+    path: "{{ script_base_path }}/Socket_scripts"
+    state: directory
+    owner: zabbix
+    group: zabbix
+    mode: '0755'
+
+- name: Deploy socket scripts from template
+  ansible.builtin.template:
+    src: monitoring/socket/templates/socket_check.pl.j2
+    dest: "{{ script_base_path }}/Socket_scripts/{{ item.name }}.perl"
+    mode: '0755'
+    owner: zabbix
+    group: zabbix
+  loop: "{{ socket_scripts }}"
+
+- name: Add userparameter config for each socket check
+  ansible.builtin.lineinfile:
+    path: /etc/zabbix/zabbix_agent2.d/parameter.conf
+    line: "UserParameter={{ item.name }},{{ script_base_path }}/Socket_scripts/{{ item.name }}.perl"
+    create: yes
+    state: present
+  loop: "{{ socket_scripts }}"
+
+- name: Restart Zabbix agent to load new config
+  ansible.builtin.service:
+    name: zabbix-agent2
+    state: restarted

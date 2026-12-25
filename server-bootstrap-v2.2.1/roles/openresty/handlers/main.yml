@@ -1,0 +1,6 @@
+---
+- name: Restart OpenResty
+  systemd:
+    name: openresty
+    state: restarted
+    daemon_reload: true

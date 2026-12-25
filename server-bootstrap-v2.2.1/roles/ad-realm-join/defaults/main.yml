@@ -1,0 +1,3 @@
+---
+ad_join_user: "linuxjoiner"
+# Define ad_join_password through AWX credential injection or Ansible Vault.

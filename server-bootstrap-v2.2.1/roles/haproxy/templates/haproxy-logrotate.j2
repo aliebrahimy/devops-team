@@ -1,0 +1,10 @@
+{{ haproxy_log_dir }}/*.log {
+    daily
+    rotate {{ haproxy_logrotate_days }}
+    missingok
+    notifempty
+    compress
+    delaycompress
+    dateext
+    copytruncate
+}

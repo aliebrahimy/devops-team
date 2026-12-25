@@ -1,0 +1,14 @@
+# Managed by Ansible - HAProxy logs
+{% if haproxy_manage_chroot_socket | bool and (haproxy_existing_socket.stdout | default('') | trim | length == 0) %}
+$AddUnixListenSocket /var/lib/haproxy/dev/log
+{% endif %}
+if ($programname startswith "haproxy") then {
+    action(type="omfile" file="{{ haproxy_log_dir }}/haproxy.log" createDirs="on" fileCreateMode="0644" dirCreateMode="0755")
+    if ($syslogseverity <= 3) then {
+        action(type="omfile" file="{{ haproxy_log_dir }}/error.log" createDirs="on" fileCreateMode="0644" dirCreateMode="0755")
+    } else {
+        action(type="omfile" file="{{ haproxy_log_dir }}/access.log" createDirs="on" fileCreateMode="0644" dirCreateMode="0755")
+    }
+    action(type="omfwd" target="{{ haproxy_syslog_host }}" port="{{ haproxy_syslog_port }}" protocol="{{ haproxy_syslog_protocol }}")
+    stop
+}

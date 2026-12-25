@@ -1,0 +1,33 @@
+---
+# Uses Ansible built-in package backends; no community.general collection required.
+# Repositories must be configured on each managed host (internal-only for airgap).
+- name: Install RedHat build prerequisites from configured repositories
+  ansible.builtin.yum:
+    name: "{{ openresty_repo_packages.RedHat }}"
+    state: present
+    disablerepo: "{{ '*' if (openresty_repo_ids | length > 0) else omit }}"
+    enablerepo: "{{ (openresty_repo_ids | join(',')) if (openresty_repo_ids | length > 0) else omit }}"
+    update_cache: false
+  when: ansible_os_family == 'RedHat'
+
+- name: Install Debian/Ubuntu build prerequisites from configured APT repositories
+  ansible.builtin.apt:
+    name: "{{ openresty_repo_packages.Debian }}"
+    state: present
+    update_cache: false
+    install_recommends: false
+  when: ansible_os_family == 'Debian'
+
+- name: Install SUSE build prerequisites from configured repositories
+  ansible.builtin.package:
+    name: "{{ openresty_repo_packages.Suse }}"
+    state: present
+    use: zypper
+  when: ansible_os_family == 'Suse'
+
+- name: Install Arch build prerequisites from configured repositories
+  ansible.builtin.package:
+    name: "{{ openresty_repo_packages.Archlinux }}"
+    state: present
+    use: pacman
+  when: ansible_os_family == 'Archlinux'

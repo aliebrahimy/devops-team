@@ -1,0 +1,11 @@
+- name: Reload Nginx
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded
+
+- name: Restart rsync service
+  ansible.builtin.service:
+    name: rsync-service.service
+    state: restarted
+    enabled: true
+

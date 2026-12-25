@@ -1,0 +1,15 @@
+{
+  "ansibleforms_job_id": 51,
+  "awx_job_id": 15,
+  "status": "success",
+  "mode": "offline",
+  "result": "All assertions passed",
+  "recap": {
+    "localhost": {"ok": 10, "changed": 0, "failed": 0, "skipped": 9},
+    "srvb_192_0_2_11": {"ok": 0, "changed": 0, "failed": 0, "skipped": 40},
+    "srvb_192_0_2_12": {"ok": 0, "changed": 0, "failed": 0, "skipped": 40}
+  },
+  "planned_targets": ["192.0.2.11", "192.0.2.12"],
+  "planned_operations": ["lvm"],
+  "note": "AWX template completed successfully; its configured lab fixture rendered vg_lab_data/vg_lab_backup for two fixture targets. The exact form payload is in awx-plan-payload.json."
+}

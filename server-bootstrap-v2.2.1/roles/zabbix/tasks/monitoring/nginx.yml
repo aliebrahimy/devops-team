@@ -1,0 +1,11 @@
+---
+- name: Select nginx collector settings
+  ansible.builtin.set_fact:
+    srvb_web_service: nginx
+    srvb_web_binary: "{{ nginx_monitor_binary }}"
+    srvb_web_prefix: "{{ nginx_monitor_prefix }}"
+    srvb_web_config: "{{ nginx_monitor_config }}"
+    srvb_web_status_url: "{{ nginx_monitor_status_url }}"
+
+- name: Deploy shared web collector
+  ansible.builtin.import_tasks: nginx-common.yml

@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"Unified HAProxy log collector and legacy-compatible LLD provider."
+import argparse
+import hashlib
+import json
+import glob
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+from collections import Counter, defaultdict
+from urllib.parse import urlsplit
+
+
+ZABBIX_SERVER = {{ zabbix_server | to_json }}
+ZABBIX_PORT = {{ zabbix_sender_port | default(10053) | int }}
+ZABBIX_HOST = {{ user_defined_hostname | to_json }}
+URI_ZABBIX_HOST = ZABBIX_HOST
+DEFAULT_LOG = {{ haproxy_log_path | default('/var/log/haproxy/haproxy.log') | to_json }}
+{% raw %}
+CONFIG_FILE = "/etc/zabbix/scripts/uri-monitoring/haproxy_uris.yml"
+STATE_FILE = "/var/lib/zabbix/haproxy-monitor/state.json"
+KNOWN_URI_CODES = ("200", "201", "204", "207", "301", "302", "304", "400", "401", "403", "404", "499", "500", "502", "503", "504")
+GLOBAL_CODES = (200, 201, 202, 204, 207, 301, 302, 303, 400, 401, 403, 404, 424, 429, 499, 500, 502, 503, 504)
+
+STATUS_RE = re.compile(r"(?:^|\s)status=(\d{3})(?:\s|$)")
+TIME_RE = re.compile(r"(?:^|\s)request_time=(-?\d+)(?:\s|$)")
+REQUEST_RE = re.compile("request=[\"\'](?P<request>.*?)[\"\'](?:\\s|$)")
+
+
+def load_survey():
+    """Read the role's deliberately small YAML schema without a PyYAML dependency.
+
+    The Ansible template JSON-quotes each scalar, so json.loads safely handles
+    spaces, quotes, and backslashes while preserving the existing YAML shape.
+    """
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as stream:
+            lines = stream.readlines()
+    except FileNotFoundError:
+        lines = []
+    rows = []
+    current = None
+    for raw in lines:
+        line = raw.strip()
+        if not line or line == "[]" or line.startswith("#"):
+            continue
+        if line.startswith("- "):
+            if current:
+                rows.append(current)
+            current = {}
+            line = line[2:]
+        if current is None or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        value = value.strip()
+        try:
+            parsed_value = json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            parsed_value = value.strip("\"'")
+        current[key.strip()] = parsed_value
+    if current:
+        rows.append(current)
+    normalized = []
+    for row in rows:
+        name = str(row.get("uri_name", "")).strip()
+        logfile = str(row.get("haproxy_log_file_path", DEFAULT_LOG)).strip()
+        if not name or not logfile:
+            continue
+        normalized.append({"uri_name": name, "log_file": logfile,
+                           "log_format": str(row.get("log_format", "")).strip()})
+    return normalized
+
+
+def rsyslog_config_files():
+    """Discover the main rsyslog config and recursively included config files."""
+    roots = ["/etc/rsyslog.conf"]
+    discovered = set()
+    pending = list(roots)
+    include_re = re.compile(
+        r'''^\s*\$IncludeConfig\s+["']?([^\s"']+)["']?\s*$''',
+        re.IGNORECASE,
+    )
+    include_function_re = re.compile(
+        r'''\binclude\s*\(\s*file\s*=\s*["']([^"']+)["']\s*\)''',
+        re.IGNORECASE,
+    )
+
+    while pending:
+        candidate = pending.pop()
+        for path in sorted(glob.glob(os.path.expanduser(os.path.expandvars(candidate)))):
+            path = os.path.realpath(path)
+            if path in discovered or not os.path.isfile(path):
+                continue
+            discovered.add(path)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as stream:
+                    lines = stream.readlines()
+            except OSError:
+                continue
+            for raw in lines:
+                stripped = raw.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                old_include = include_re.match(raw)
+                if old_include:
+                    pending.append(old_include.group(1))
+                for match in include_function_re.finditer(raw):
+                    pending.append(match.group(1))
+
+    # Standard drop-in directory is included by the usual main config, but
+    # scan it as a fallback for installations with a customized main file.
+    for path in sorted(glob.glob("/etc/rsyslog.d/*.conf")):
+        real_path = os.path.realpath(path)
+        if os.path.isfile(real_path):
+            discovered.add(real_path)
+    return sorted(discovered)
+
+
+def _matching_rule_end(config, open_brace):
+    """Find a RainerScript rule's closing brace, ignoring braces in strings/comments."""
+    depth = 0
+    quote = None
+    escaped = False
+    in_comment = False
+    for index in range(open_brace, len(config)):
+        char = config[index]
+        if in_comment:
+            if char == "\n":
+                in_comment = False
+            continue
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+        elif char == "#":
+            in_comment = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def pipeline_request_log_files():
+    """Return omfile destinations in active Rsyslog rules matching request logs."""
+    files = set()
+    header_re = re.compile(r"if\s*\((.*?)\)\s*then\s*\{", re.IGNORECASE | re.DOTALL)
+    action_re = re.compile(r"action\s*\((.*?)\)", re.IGNORECASE | re.DOTALL)
+
+    for config_path in rsyslog_config_files():
+        try:
+            with open(config_path, "r", encoding="utf-8", errors="replace") as stream:
+                config = stream.read()
+        except OSError:
+            continue
+
+        # Remove full-line comments before parsing so commented-out rules cannot
+        # accidentally contribute destinations.
+        config = "\n".join(line for line in config.splitlines()
+                           if not line.lstrip().startswith("#"))
+        for match in header_re.finditer(config):
+            if "upstream_addr=" not in match.group(1):
+                continue
+            open_brace = match.end() - 1
+            close_brace = _matching_rule_end(config, open_brace)
+            if close_brace is None:
+                continue
+            rule_body = config[open_brace + 1:close_brace]
+            for action_match in action_re.finditer(rule_body):
+                action = action_match.group(1)
+                action_type = re.search(r'''\btype\s*=\s*["']([^"']+)["']''', action)
+                file_match = re.search(r'''\bfile\s*=\s*["']([^"']+)["']''', action)
+                if (action_type and action_type.group(1).lower() == "omfile"
+                        and file_match and file_match.group(1).startswith("/")):
+                    files.add(os.path.normpath(file_match.group(1)))
+    return sorted(files)
+
+
+def monitored_log_plan(survey):
+    """Combine Survey-owned logs, the optional explicit default log, and Rsyslog discoveries.
+
+    Survey paths remain owned by their configured service labels. The explicit
+    DEFAULT_LOG is added to the auto-discovery pool only when it is not already
+    owned by a Survey entry. Rsyslog destinations are always discovered as
+    before, regardless of whether DEFAULT_LOG is configured.
+    """
+    survey_paths = sorted({os.path.normpath(row["log_file"]) for row in survey})
+    survey_set = set(survey_paths)
+
+    discovered_paths = set(pipeline_request_log_files())
+    if DEFAULT_LOG:
+        explicit_default_path = os.path.normpath(DEFAULT_LOG)
+        discovered_paths.add(explicit_default_path)
+
+    # Do not count a Survey-owned file twice or auto-discover it under a second ID.
+    auto_paths = sorted(
+        path for path in discovered_paths
+        if os.path.normpath(path) not in survey_set
+    )
+    all_paths = sorted(survey_set | set(auto_paths))
+    return survey_paths, auto_paths, all_paths
+
+
+def request_path(line):
+    match = REQUEST_RE.search(line)
+    if not match:
+        return None
+    parts = match.group("request").split()
+    if len(parts) < 2:
+        return None
+    target = parts[1]
+    # urlsplit also handles absolute-form request targets; query and fragment are omitted.
+    path = urlsplit(target).path or "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    return path
+
+
+def parse_line(line):
+    sm = STATUS_RE.search(line)
+    tm = TIME_RE.search(line)
+    path = request_path(line)
+    if not sm or not tm or path is None:
+        return None
+    return sm.group(1), max(0, int(tm.group(1))), path
+
+
+UUID_SEGMENT_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+NUMERIC_SEGMENT_RE = re.compile(r"^\d+$")
+
+
+def normalize_path(path):
+    """Collapse only complete numeric-ID and UUID path segments."""
+    normalized = []
+    for segment in path.split("/"):
+        if not segment:
+            normalized.append(segment)
+        elif UUID_SEGMENT_RE.fullmatch(segment):
+            normalized.append("{uuid}")
+        elif NUMERIC_SEGMENT_RE.fullmatch(segment):
+            normalized.append("{id}")
+        else:
+            normalized.append(segment)
+    return "/".join(normalized) or "/"
+
+
+def slug_for_path(path, logfile):
+    # Use the normalized route for both the readable slug and its digest so
+    # requests with different numeric IDs/UUIDs share one stable Zabbix key.
+    route = normalize_path(path)
+    base = re.sub(r"[^A-Za-z0-9]+", "_", route.strip("/")).strip("_").lower() or "root"
+    digest = hashlib.sha1(route.encode("utf-8")).hexdigest()[:8]
+    log_digest = hashlib.sha1(logfile.encode("utf-8")).hexdigest()[:8]
+    return "uri_{}_{}_{}".format(base[:72], digest, log_digest)
+
+
+def survey_service_ids(survey):
+    """Keep Survey labels unless duplicate labels would collide across log files."""
+    files_by_name = defaultdict(set)
+    for row in survey:
+        files_by_name[row["uri_name"]].add(row["log_file"])
+    identities = {}
+    for row in survey:
+        name, logfile = row["uri_name"], row["log_file"]
+        if len(files_by_name[name]) > 1:
+            suffix = hashlib.sha1(logfile.encode("utf-8")).hexdigest()[:8]
+            identities[(name, logfile)] = "{}__log_{}".format(name, suffix)
+        else:
+            identities[(name, logfile)] = name
+    return identities
+
+
+def canonical_log_path(path, configured_paths):
+    for base in configured_paths:
+        if path == base or path.startswith(base + "."):
+            return base
+    return path
+
+
+def survey_path_candidates(name, discovered_paths):
+    """Return raw paths owned by a Survey service, including its dynamic variants.
+
+    Explicit Survey paths may contain {id}/{uuid} templates. Legacy labels are
+    resolved against raw and normalized path components, but only when all
+    matches belong to one normalized route; ambiguous labels remain unmapped.
+    """
+    if name.startswith("/"):
+        target = normalize_path(name)
+        matches = {path for path in discovered_paths if normalize_path(path) == target}
+        return matches or {name}
+
+    label = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_").lower()
+    matches = set()
+    for path in discovered_paths:
+        raw_parts = path.strip("/").split("/") if path != "/" else ["root"]
+        normalized = normalize_path(path)
+        normalized_parts = [part for part in normalized.strip("/").split("/")
+                            if part and part not in ("{id}", "{uuid}")]
+        whole = re.sub(r"[^A-Za-z0-9]+", "_", path.strip("/")).strip("_").lower() or "root"
+        normalized_whole = re.sub(r"[^A-Za-z0-9]+", "_", normalized.strip("/")).strip("_").lower() or "root"
+        last = re.sub(r"[^A-Za-z0-9]+", "_", raw_parts[-1]).strip("_").lower()
+        if label in (whole, normalized_whole, last) or label in normalized_parts:
+            matches.add(path)
+
+    if len({normalize_path(path) for path in matches}) == 1:
+        return matches
+    return set()
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as stream:
+            data = json.load(stream)
+        return data if isinstance(data, dict) else {"global_files": {}, "uri_files": {}}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {"global_files": {}, "uri_files": {}}
+
+
+def save_state(state):
+    os.makedirs(os.path.dirname(STATE_FILE), mode=0o750, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="haproxy-state-", dir=os.path.dirname(STATE_FILE))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(state, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, STATE_FILE)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def candidate_log_files(paths):
+    """Return active logs and rotated siblings, deduplicated by device/inode."""
+    import glob
+    found = {}
+    for base in paths:
+        for candidate in [base] + sorted(glob.glob(base + ".*")):
+            try:
+                st = os.stat(candidate)
+                if not os.path.isfile(candidate):
+                    continue
+                found[(st.st_dev, st.st_ino)] = (candidate, st.st_dev, st.st_ino, st.st_size)
+            except OSError:
+                continue
+    return list(found.values())
+
+
+def read_new_lines(log_paths, state, stream_name):
+    file_state = state.setdefault(stream_name, {})
+    output = []
+    candidates = candidate_log_files(log_paths)
+    active_paths = set(log_paths)
+    state_was_initialized = bool(file_state)
+    for path, dev, inode, size in candidates:
+        key = "{}:{}".format(dev, inode)
+        previous = file_state.get(key)
+        if previous is None:
+            # On first deployment baseline existing files at EOF. After state exists,
+            # a newly-created active inode is a rotation/recreated log and starts at zero.
+            offset = 0 if (state_was_initialized and path in active_paths) else size
+        else:
+            offset = int(previous.get("offset", 0))
+            if size < offset:
+                offset = 0  # copy-truncate rotation
+        try:
+            with open(path, "rb") as stream:
+                stream.seek(offset)
+                chunk = stream.readlines()
+                new_offset = stream.tell()
+        except OSError:
+            continue
+        file_state[key] = {"path": path, "offset": new_offset}
+        for raw in chunk:
+            try:
+                output.append((path, raw.decode("utf-8", errors="replace")))
+            except Exception:
+                continue
+    # Keep only currently visible inode states; a missing rotated file has been removed.
+    visible = {"{}:{}".format(d, i) for _, d, i, _ in candidates}
+    for key in list(file_state):
+        if key not in visible:
+            del file_state[key]
+    return output
+
+
+def send_metrics(metrics):
+    if not metrics:
+        return True
+    lines = "".join("{} {} {}\n".format(host, key, value)
+                    for (host, key), value in metrics.items())
+    fd, tmp = tempfile.mkstemp(prefix="haproxy-zabbix-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(lines)
+        cmd = ["zabbix_sender", "-z", str(ZABBIX_SERVER), "-p", str(ZABBIX_PORT), "-i", tmp]
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, check=False)
+        failed = re.search(r"failed:\s*(\d+)", result.stdout)
+        success = result.returncode == 0 and not (failed and int(failed.group(1)) > 0)
+        if not success:
+            print("zabbix_sender failed: {}".format(result.stdout.strip()), file=sys.stderr)
+        return success
+    except FileNotFoundError:
+        print("zabbix_sender executable not found", file=sys.stderr)
+        return False
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def scan_discovered_paths(log_paths):
+    """Discover request paths from the recent tail without consuming collector offsets."""
+    import glob
+    result = defaultdict(set)
+    for base in log_paths:
+        for filename in [base] + sorted(glob.glob(base + ".*")):
+            try:
+                with open(filename, "rb") as stream:
+                    stream.seek(0, os.SEEK_END)
+                    end = stream.tell()
+                    stream.seek(max(0, end - 8 * 1024 * 1024))
+                    for raw in stream:
+                        parsed = parse_line(raw.decode("utf-8", errors="replace"))
+                        if parsed:
+                            result[filename].add(parsed[2])
+            except OSError:
+                continue
+    return result
+
+
+def discovery(survey, mode):
+    survey_paths, auto_paths, log_paths = monitored_log_plan(survey)
+    paths_by_log = scan_discovered_paths(log_paths)
+    service_ids = survey_service_ids(survey)
+
+    if mode == "uri":
+        names = set(service_ids.values())
+        for logfile, found in paths_by_log.items():
+            base = canonical_log_path(logfile, log_paths)
+            if base not in auto_paths:
+                continue
+            for path in found:
+                names.add(slug_for_path(path, base))
+        data = [{"{#URI_NAME}": name} for name in sorted(names)]
+    else:
+        rows = {}
+        for row in survey:
+            service = service_ids[(row["uri_name"], row["log_file"])]
+            rows[service] = {"{#SERVICE}": service, "{#LOGFILE}": row["log_file"]}
+        for logfile, found in paths_by_log.items():
+            base = canonical_log_path(logfile, log_paths)
+            if base not in auto_paths:
+                continue
+            for path in found:
+                service = slug_for_path(path, base)
+                rows.setdefault(service, {"{#SERVICE}": service, "{#LOGFILE}": base})
+        data = [rows[name] for name in sorted(rows)]
+    print(json.dumps({"data": data}, ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--discover-uri", action="store_true")
+    parser.add_argument("--discover-response", action="store_true")
+    args = parser.parse_args()
+    survey = load_survey()
+    if args.discover_uri:
+        discovery(survey, "uri")
+        return
+    if args.discover_response:
+        discovery(survey, "response")
+        return
+
+    survey_paths, auto_paths, log_paths = monitored_log_plan(survey)
+    state = load_state()
+    import copy
+    original_state = copy.deepcopy(state)
+    global_had_state = bool(state.get("global_files"))
+    uri_had_state = bool(state.get("uri_files"))
+
+    # Independent offsets prevent a failed URI LLD send from replaying global counters.
+    global_lines = read_new_lines(log_paths, state, "global_files")
+    uri_lines = read_new_lines(log_paths, state, "uri_files")
+
+    global_counts = Counter()
+    for _, line in global_lines:
+        parsed = parse_line(line)
+        if parsed:
+            global_counts[parsed[0]] += 1
+
+    discovery_paths = scan_discovered_paths(log_paths)
+    service_ids = survey_service_ids(survey)
+    survey_services_by_log = defaultdict(list)
+    by_identifier = defaultdict(Counter)
+
+    # A Survey entry owns its entire log file, regardless of request URI.
+    for row in survey:
+        service = service_ids[(row["uri_name"], row["log_file"])]
+        survey_services_by_log[os.path.normpath(row["log_file"])].append(service)
+        by_identifier[service]  # pre-create zero-valued Survey metric set
+
+    # Only unconfigured request-Pipeline files receive URI-based discovery.
+    for source, found in discovery_paths.items():
+        base = canonical_log_path(source, log_paths)
+        if base not in auto_paths:
+            continue
+        for path in found:
+            by_identifier[slug_for_path(path, base)]  # pre-create auto-discovered metric set
+
+    for source, line in uri_lines:
+        parsed = parse_line(line)
+        if not parsed:
+            continue
+        status, request_ms, path = parsed
+        base = os.path.normpath(canonical_log_path(source, log_paths))
+        survey_services = survey_services_by_log.get(base)
+        if survey_services:
+            for name in survey_services:
+                bucket = by_identifier[name]
+                bucket["status:" + status] += 1
+                bucket["requests"] += 1
+                bucket["request_ms"] += request_ms
+        elif base in auto_paths:
+            identifier = slug_for_path(path, base)
+            bucket = by_identifier[identifier]
+            bucket["status:" + status] += 1
+            bucket["requests"] += 1
+            bucket["request_ms"] += request_ms
+
+    global_metrics = {}
+    # Global per-minute keys retain the old status script's inventory_hostname target.
+    global_metrics[(ZABBIX_HOST, "haproxy_call_trap_per_minutes")] = sum(global_counts.values())
+    for code in GLOBAL_CODES:
+        global_metrics[(ZABBIX_HOST, "haproxy_{}_code_per_minutes".format(code))] = global_counts.get(str(code), 0)
+
+    uri_metrics = {}
+    for identifier, counts in by_identifier.items():
+        total = counts.get("requests", 0)
+        total_4xx = sum(v for k, v in counts.items() if k.startswith("status:4"))
+        total_5xx = sum(v for k, v in counts.items() if k.startswith("status:5"))
+        uri_metrics[(URI_ZABBIX_HOST, "HaproxyUriStatus[{},total]".format(identifier))] = total
+        uri_metrics[(URI_ZABBIX_HOST, "HaproxyUriStatus[{},4xx]".format(identifier))] = total_4xx
+        uri_metrics[(URI_ZABBIX_HOST, "HaproxyUriStatus[{},5xx]".format(identifier))] = total_5xx
+        uri_metrics[(URI_ZABBIX_HOST, "HaproxyUriStatus[{},5xx_ratio]".format(identifier))] = round(total_5xx * 100.0 / total, 4) if total else 0
+        uri_metrics[(URI_ZABBIX_HOST, "HaproxyUriStatus[{},207_ratio]".format(identifier))] = round(counts.get("status:207", 0) * 100.0 / total, 4) if total else 0
+        for code in KNOWN_URI_CODES:
+            uri_metrics[(URI_ZABBIX_HOST, "HaproxyUriStatus[{},{}]".format(identifier, code))] = counts.get("status:" + code, 0)
+        uri_metrics[(URI_ZABBIX_HOST, "HAproxyUriRequestTime[{}]".format(identifier))] = round(counts.get("request_ms", 0) / max(total, 1) / 1000.0, 6)
+
+    global_ok = send_metrics(global_metrics)
+    uri_ok = send_metrics(uri_metrics)
+    # Commit each stream only when its sender batch succeeded. First-run EOF baselines
+    # are committed even if Zabbix is temporarily unavailable, avoiding history replay.
+    global_commit = global_ok or (not global_had_state and not global_lines)
+    uri_commit = uri_ok or (not uri_had_state and not uri_lines)
+    if not global_commit:
+        state["global_files"] = original_state.get("global_files", {})
+    if not uri_commit:
+        state["uri_files"] = original_state.get("uri_files", {})
+    if global_commit or uri_commit:
+        save_state(state)
+
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("HAProxy collector error: {}".format(exc), file=sys.stderr)
+        sys.exit(1)
+{% endraw %}

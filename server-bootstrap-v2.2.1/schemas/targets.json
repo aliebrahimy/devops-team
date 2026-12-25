@@ -1,0 +1,95 @@
+{
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "required": [
+      "target_ip",
+      "operations",
+      "hostname"
+    ],
+    "properties": {
+      "target_ip": {
+        "type": "string",
+        "format": "ipv4"
+      },
+      "hostname": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": [
+              "manual",
+              "generated"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{0,253}$"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "stack": {
+        "type": "string"
+      },
+      "server_description": {
+        "type": "string"
+      },
+      "operations": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "enum": [
+            "set-hostname",
+            "generate-hostname",
+            "ad-realm-join",
+            "update-sshconfig",
+            "lvm",
+            "install-nginx",
+            "install-openresty",
+            "install-haproxy",
+            "install-redis",
+            "app_server",
+            "zabbix-config-base",
+            "zabbix-config-for-nginx",
+            "zabbix-config-for-haproxy",
+            "zabbix-config-for-openresty"
+          ]
+        }
+      },
+      "topology": {
+        "type": "object",
+        "properties": {
+          "ha_group": {
+            "type": "string"
+          },
+          "ha_role": {
+            "enum": [
+              "master",
+              "backup"
+            ]
+          }
+        },
+        "required": [
+          "ha_group",
+          "ha_role"
+        ],
+        "additionalProperties": false
+      },
+      "profiles": {
+        "type": "object",
+        "properties": {
+          "monitoring": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

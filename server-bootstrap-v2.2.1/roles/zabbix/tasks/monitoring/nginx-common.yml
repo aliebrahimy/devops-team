@@ -1,0 +1,91 @@
+# Nginx/OpenResty Auto Discovery Monitoring (read-only; keeps existing Zabbix keys/LLD macros).
+- name: Create Nginx auto-monitoring directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: zabbix
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: '/etc/zabbix/scripts/nginx-monitoring', mode: '0755' }
+    - { path: '{{ nginx_monitoring_state_dir }}', mode: '0775' }
+
+- name: Create shared Nginx monitor lock file for cron and Zabbix agent
+  ansible.builtin.file:
+    path: "{{ nginx_monitoring_state_dir }}/monitor.lock"
+    state: touch
+    modification_time: preserve
+    access_time: preserve
+    owner: root
+    group: zabbix
+    mode: '0660'
+
+- name: Deploy Nginx/OpenResty auto-discovery monitor
+  ansible.builtin.copy:
+    src: monitoring/nginx/scripts/nginx_auto_monitor.py
+    dest: "/etc/zabbix/scripts/nginx-monitoring/nginx_auto_monitor.py"
+    owner: root
+    group: zabbix
+    mode: '0755'
+
+- name: Configure Nginx auto-monitor sender and discovery
+  ansible.builtin.template:
+    src: monitoring/nginx/templates/nginx_auto_monitor.json.j2
+    dest: "/etc/zabbix/scripts/nginx-monitoring/config.json"
+    owner: root
+    group: zabbix
+    mode: '0640'
+  no_log: true
+
+- name: Deploy compatible Nginx URI discovery entry point
+  ansible.builtin.copy:
+    src: monitoring/nginx/scripts/nginx_uri_discovery.py
+    dest: /etc/zabbix/scripts/uri-monitoring/nginx_uri_discovery.py
+    owner: root
+    group: zabbix
+    mode: '0755'
+
+- name: Deploy compatible Nginx URI statistics entry point
+  ansible.builtin.copy:
+    src: monitoring/nginx/scripts/zbx_nginx_uri_stats.py
+    dest: /etc/zabbix/scripts/uri-monitoring/zbx_nginx_uri_stats.py
+    owner: root
+    group: zabbix
+    mode: '0755'
+
+- name: Deploy compatible Nginx response discovery entry point
+  ansible.builtin.copy:
+    src: monitoring/nginx/scripts/discovery_script.sh
+    dest: /etc/zabbix/scripts/responsetime_uri/discovery_script.sh
+    owner: root
+    group: zabbix
+    mode: '0755'
+
+- name: Keep legacy nginx.stats UserParameter path compatible
+  ansible.builtin.copy:
+    src: monitoring/nginx/scripts/zbx_nginx_stats_compat.py
+    dest: /etc/zabbix/scripts/zbx_nginx_stats.py
+    owner: root
+    group: zabbix
+    mode: '0755'
+
+- name: Remove legacy duplicate Nginx monitoring cron jobs
+  ansible.builtin.cron:
+    name: "{{ item }}"
+    user: root
+    state: absent
+  loop:
+    - "Run nginx_restime_discovery.py every minute"
+    - "Run zbx_nginx_uri_stats.py every minute"
+    - "Run zbx_nginx_stats.py every minutes"
+
+- name: Schedule unified Nginx/OpenResty auto monitor
+  ansible.builtin.cron:
+    name: "Run Nginx OpenResty Auto Discovery Monitoring"
+    minute: "*"
+    hour: "*"
+    day: "*"
+    month: "*"
+    weekday: "*"
+    job: "/usr/bin/python3 /etc/zabbix/scripts/nginx-monitoring/nginx_auto_monitor.py"
+    user: root

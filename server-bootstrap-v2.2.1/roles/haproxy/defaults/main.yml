@@ -1,0 +1,36 @@
+---
+haproxy_install: true
+haproxy_package_state: latest
+haproxy_manage_config: false
+haproxy_manage_rsyslog: true
+haproxy_manage_logrotate: true
+haproxy_manage_service: true
+haproxy_service_name: haproxy
+haproxy_config_path: "{{ (srvb_paths | default({})).get('haproxy', {}).get('config_dir', '/etc/haproxy') ~ '/haproxy.cfg' }}"
+haproxy_log_dir: "{{ (srvb_paths | default({})).get('haproxy', {}).get('log_dir', '/var/log/haproxy') }}"
+haproxy_syslog_host: 172.29.132.19
+haproxy_syslog_port: 514
+haproxy_syslog_protocol: udp
+haproxy_ssl_enabled: false
+haproxy_ssl_cert_dir: /etc/haproxy/certs
+haproxy_ssl_cert_source: ''
+haproxy_ssl_cert_name: ''
+haproxy_bind_address: '*'
+haproxy_bind_port: 443
+haproxy_stats_enabled: true
+haproxy_stats_bind: '127.0.0.1:8404'
+haproxy_stats_uri: /stats
+haproxy_stats_socket: /run/haproxy/admin.sock
+haproxy_maxconn: 20000
+haproxy_ssl_min_version: TLSv1.2
+haproxy_logrotate_days: 30
+haproxy_backends: []
+# Each entry: name, domain, servers:[{name, address, port}], balance,
+# health_path, health_host, health_expect, sticky, backend_ssl,
+# backend_ssl_verify, backend_ca_file, timeout_server
+haproxy_default_backend: ''
+haproxy_http_request_timeout: 10s
+haproxy_timeout_connect: 5s
+haproxy_timeout_client: 50s
+haproxy_timeout_server: 50s
+haproxy_manage_chroot_socket: true

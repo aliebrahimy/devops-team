@@ -1,0 +1,8 @@
+---
+- name: Install dependencies from local RPMs with zypper
+  shell: >-
+    zypper --non-interactive --no-refresh install --no-recommends
+    {{ openresty_build_dir }}/packages/*.rpm
+  args:
+    executable: /bin/sh
+  # Ensure other repositories are disabled for strict airgap enforcement.

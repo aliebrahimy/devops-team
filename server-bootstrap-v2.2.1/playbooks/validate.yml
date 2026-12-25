@@ -1,0 +1,26 @@
+---
+- name: Validate request and derive operation assignments
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tags: always
+  tasks:
+    - name: Validate schema, policy, topology, storage, credentials and reserved inputs
+      ansible.builtin.set_fact:
+        sb: >-
+          {{ request_v2 | default({}) | v21_build(
+          selected_operations is defined or bootstrap_operations is defined or
+          sb is defined or approved is defined or preflight_problem is defined or controller_failed is defined or operation_log is defined or stopped is defined or checked_ip is defined or
+          controller_log is defined or row is defined or new_lvs is defined or storage_probe is defined or
+          lvm_plan is defined or lvm_preflight is defined or bootstrap_results is defined or
+          srvb_host_ops is defined or server_roles is defined or bootstrap_plan_only is defined or
+          ansible_run_tags != ['all'] or ansible_skip_tags | length > 0 or ansible_check_mode,
+          (ansibleforms_user | default({})).username | default('')) }}
+        controller_log: {}
+        preflight_problem: ""
+        approved: false
+      no_log: true
+    - name: Show validation outcome
+      ansible.builtin.debug:
+        msg: "{{ sb.error | default('Request accepted') }}"

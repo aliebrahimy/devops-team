@@ -1,0 +1,79 @@
+---
+- name: Reject drift before changing any VG
+  bootstrap_storage:
+    groups: "{{ lvm_plan.volume_groups }}"
+    fingerprint: "{{ lvm_preflight.fingerprint }}"
+  register: disks_before
+
+- name: Create or extend VGs without removing existing PVs
+  community.general.lvg:
+    vg: "{{ item.vg }}"
+    pvs: "{{ item.pvs }}"
+    remove_extra_pvs: false
+    pvresize: false
+    force: false
+    state: present
+  loop: "{{ disks_before.actions | selectattr('kind','equalto','vg') | list }}"
+  register: vg_updates
+
+- name: Resolve absolute LV sizes using actual free extents after VG allocation
+  bootstrap_storage:
+    groups: "{{ lvm_plan.volume_groups }}"
+  register: after_vg
+  failed_when: after_vg.failed or (after_vg.actions | selectattr('kind','equalto','vg') | list | length > 0)
+
+- name: Create or grow LVs using absolute sizes
+  community.general.lvol:
+    vg: "{{ item.vg }}"
+    lv: "{{ item.lv }}"
+    size: "{{ item.size }}"
+    resizefs: "{{ item.action == 'extend' }}"
+    shrink: false
+    force: false
+    state: present
+  loop: "{{ after_vg.actions | selectattr('kind','equalto','lv') | list }}"
+  register: lv_updates
+
+- name: Record LVs newly created in this invocation
+  ansible.builtin.set_fact:
+    new_lvs: "{{ (new_lvs | default([])) + [item.item.vg ~ '/' ~ item.item.lv] }}"
+  loop: "{{ lv_updates.results }}"
+  when: item.changed and item.item.action == 'create'
+
+- name: Verify new volumes are blank and growth converged
+  bootstrap_storage:
+    groups: "{{ lvm_plan.volume_groups }}"
+    created: "{{ new_lvs | default([]) }}"
+  register: after_lv
+  failed_when: after_lv.failed or (after_lv.actions | selectattr('kind','in',['vg','lv']) | list | length > 0)
+
+- name: Format only verified blank volumes created by this invocation
+  community.general.filesystem:
+    dev: "{{ item.dev }}"
+    fstype: "{{ item.fs }}"
+    state: present
+    force: false
+  loop: "{{ after_lv.actions | selectattr('kind','equalto','filesystem') | list }}"
+  register: fs_updates
+
+- name: Recheck filesystems and mount destinations
+  bootstrap_storage:
+    groups: "{{ lvm_plan.volume_groups }}"
+  register: after_fs
+  failed_when: after_fs.failed or (after_fs.actions | rejectattr('kind','equalto','mount') | list | length > 0)
+
+- name: Mount filesystems and preserve existing fstab entries
+  ansible.posix.mount:
+    path: "{{ item.path }}"
+    src: "{{ item.dev }}"
+    fstype: "{{ item.fs }}"
+    state: "{{ 'ephemeral' if item.persisted else 'present' if item.mounted else 'mounted' }}"
+    opts: "{{ omit if item.persisted else 'defaults' }}"
+  loop: "{{ after_fs.actions }}"
+  register: mount_updates
+
+- name: Verify final storage state
+  bootstrap_storage:
+    groups: "{{ lvm_plan.volume_groups }}"
+  register: storage_verified
+  failed_when: storage_verified.failed or storage_verified.actions | length > 0

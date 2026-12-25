@@ -1,0 +1,12 @@
+{
+  "api_version": "2.0",
+  "request": {"project_name": "direct-vg-plan", "execution_mode": "plan", "preflight": "offline", "requested_by": "ansibleforms", "change_ticket": ""},
+  "connection": {"ansible_user": "root", "privilege_mode": "direct_root"},
+  "targets": [{"target_ip": "192.0.2.11", "hostname": {"mode": "generated"}, "operations": ["install-nginx", "lvm", "set-hostname", "generate-hostname"], "server_description": "Linux-DC-Ubuntu-direct-vg-plan-nginx01-2-11", "stack": "nginx"}],
+  "topology": {"ha_groups": []},
+  "profiles": {"monitoring": []},
+  "storage_profiles": [{"id": "direct-multi-vg", "volume_groups": [{"vg_name": "vg_opt", "logical_volumes": [{"lv_name": "lv_opt", "size": "100%FREE", "filesystem": "xfs", "mount_point": "/opt"}]}, {"vg_name": "vg_data", "logical_volumes": [{"lv_name": "lv_data", "size": "200G", "filesystem": "ext4", "mount_point": "/data"}]}]}],
+  "storage_plans": [{"target_ip": "192.0.2.11", "profile": "direct-multi-vg", "overrides": {"volume_groups": {"vg_opt": {"physical_volumes": ["/dev/sdf"]}, "vg_data": {"physical_volumes": ["/dev/sdg"]}}}}],
+  "security": {"apply_acknowledgement": false, "lvm_wipe_acknowledgement": false, "sshconfig_acknowledgement": false},
+  "operations_policy": {"fail_on_unassigned_operation": true, "fail_on_partial_execution": true}
+}

@@ -1,0 +1,121 @@
+#!/bin/bash
+set -euo pipefail
+
+ZABBIX_URL={{ lookup('env', 'ZABBIX_URL') | quote }}
+USERNAME={{ lookup('env', 'ZABBIX_USER') | quote }}
+PASSWORD={{ lookup('env', 'ZABBIX_PASSWORD') | quote }}
+
+HOST_NAME={{ (user_defined_hostname | default(final_hostname | default(''), true)) | quote }}
+VISIBLE_NAME={{ (server_description | default('')) | quote }}
+HOST_IP={{ (target_ip | default(ansible_host | default(''))) | quote }}
+ZABBIX_PORT={{ (zabbix_listen_port | default(10052)) | int }}
+HOST_GROUP_NAMES=("Linux" {{ (stack | default('') | trim) | quote }} {{ (project_name | default('') | trim) | quote }})
+PROXY_NAME={{ (zabbix_proxy_name | default('')) | quote }}
+CREATE_IF_MISSING={{ (srvb_profile_zabbix_add | default('no') | bool | ternary('yes', 'no')) | quote }}
+TEMPLATE_NAMES=(
+{% for name in template_names %}
+  {{ name | quote }}
+{% endfor %}
+)
+
+api_call() {
+  local payload="$1"
+  local -a headers=()
+  if [[ -n "${AUTH_TOKEN:-}" ]]; then
+    headers=(-H "Authorization: Bearer $AUTH_TOKEN")
+  fi
+  curl -k -fsS --connect-timeout 10 --max-time 45 "${headers[@]}" -X POST -H 'Content-Type: application/json' -d "$payload" "$ZABBIX_URL"
+}
+
+AUTH_TOKEN=""
+AUTH_RESPONSE=$(api_call "$(jq -n --arg u "$USERNAME" --arg p "$PASSWORD" '{jsonrpc:"2.0",method:"user.login",params:{username:$u,password:$p},id:1}')")
+AUTH_TOKEN=$(jq -r '.result // empty' <<<"$AUTH_RESPONSE")
+if [[ -z "$AUTH_TOKEN" ]]; then echo "Zabbix API login failed" >&2; exit 1; fi
+
+get_host() {
+  local data
+  data=$(api_call "$(jq -n --arg host "$HOST_NAME" '{jsonrpc:"2.0",method:"host.get",params:{output:["hostid","host","proxyid","monitored_by"],filter:{host:[$host]}},id:2}')") || return 1
+  jq -ce --arg host "$HOST_NAME" '
+    if .error or (.result | type) != "array" or (.result | length) > 1 then error("Invalid host.get")
+    elif (.result | length) == 0 then {}
+    elif .result[0].host == $host and ((.result[0].hostid // "") | tostring | length) > 0
+    then .result[0] else error("Invalid host identity") end' <<<"$data"
+}
+HOST=$(get_host)
+HOST_ID=$(jq -r '.hostid // empty' <<<"$HOST")
+if [[ -z "$HOST_ID" && "$CREATE_IF_MISSING" != "yes" ]]; then
+  echo MISSING_SKIPPED
+  exit 0
+fi
+PROXY_RESPONSE=$(api_call "$(jq -n --arg proxy "$PROXY_NAME" '{jsonrpc:"2.0",method:"proxy.get",params:{output:["proxyid","name"],filter:{name:[$proxy]}},id:3}')")
+PROXY_ID=$(jq -er --arg name "$PROXY_NAME" 'select(.error == null and (.result | length) == 1 and .result[0].name == $name) | .result[0].proxyid | select(. != null and . != "")' <<<"$PROXY_RESPONSE")
+
+matches_proxy() {
+  jq -e --arg id "$HOST_ID" --arg proxy "$PROXY_ID" '
+    (.hostid | tostring) == $id and (.monitored_by | tostring) == "1"
+    and (.proxyid | tostring) == $proxy' >/dev/null <<<"$1"
+}
+if [[ -n "$HOST_ID" ]]; then
+  if matches_proxy "$HOST"; then
+    echo PROXY_UNCHANGED
+    exit 0
+  fi
+  UPDATE_RESPONSE=$(api_call "$(jq -n --arg id "$HOST_ID" --arg proxy "$PROXY_ID" '{jsonrpc:"2.0",method:"host.update",params:{hostid:$id,monitored_by:1,proxyid:$proxy},id:4}')")
+  jq -e --arg id "$HOST_ID" '.error == null and (.result.hostids | map(tostring) | index($id)) != null' <<<"$UPDATE_RESPONSE" >/dev/null
+  HOST=$(get_host)
+  matches_proxy "$HOST" || { echo "Proxy readback mismatch" >&2; exit 1; }
+  echo PROXY_UPDATED
+  exit 0
+fi
+
+GROUP_IDS=()
+for GROUP_NAME in "${HOST_GROUP_NAMES[@]}"; do
+  [[ -n "$GROUP_NAME" ]] || continue
+  GROUP_RESPONSE=$(api_call "$(jq -n --arg name "$GROUP_NAME" '{jsonrpc:"2.0",method:"hostgroup.get",params:{output:["groupid","name"],filter:{name:[$name]}},id:5}')")
+  if jq -e '.error' >/dev/null <<<"$GROUP_RESPONSE"; then echo "$GROUP_RESPONSE" | jq . >&2; exit 1; fi
+  FOUND_ID=$(jq -r '.result[0].groupid // empty' <<<"$GROUP_RESPONSE")
+  if [[ -z "$FOUND_ID" ]]; then
+    CREATE_GROUP_RESPONSE=$(api_call "$(jq -n --arg name "$GROUP_NAME" '{jsonrpc:"2.0",method:"hostgroup.create",params:{name:$name},id:51}')")
+    if jq -e '.error' >/dev/null <<<"$CREATE_GROUP_RESPONSE"; then
+      # Another host's script may have created this group after our initial
+      # hostgroup.get. Re-query before treating the create error as fatal.
+      for attempt in 1 2 3 4 5; do
+        GROUP_RESPONSE=$(api_call "$(jq -n --arg name "$GROUP_NAME" '{jsonrpc:"2.0",method:"hostgroup.get",params:{output:["groupid","name"],filter:{name:[$name]}},id:52}')")
+        FOUND_ID=$(jq -r '.result[0].groupid // empty' <<<"$GROUP_RESPONSE")
+        [[ -n "$FOUND_ID" ]] && break
+        sleep 1
+      done
+      if [[ -z "$FOUND_ID" ]]; then
+        echo "Failed to create or find Zabbix host group '$GROUP_NAME'. API response:" >&2
+        echo "$CREATE_GROUP_RESPONSE" | jq . >&2
+        exit 1
+      fi
+      echo "Zabbix host group '$GROUP_NAME' was created concurrently; using existing group ID $FOUND_ID."
+    else
+      FOUND_ID=$(jq -r '.result.groupids[0] // empty' <<<"$CREATE_GROUP_RESPONSE")
+      if [[ -z "$FOUND_ID" ]]; then echo "Could not create Zabbix host group '$GROUP_NAME'" >&2; echo "$CREATE_GROUP_RESPONSE" | jq . >&2; exit 1; fi
+      echo "Created missing Zabbix host group '$GROUP_NAME'."
+    fi
+  fi
+  if [[ ! " ${GROUP_IDS[*]} " =~ " ${FOUND_ID} " ]]; then GROUP_IDS+=("$FOUND_ID"); fi
+done
+if [[ -z "${GROUP_IDS[*]}" ]]; then echo "No Zabbix host groups resolved" >&2; exit 1; fi
+
+TEMPLATE_IDS=()
+for TEMPLATE_NAME in "${TEMPLATE_NAMES[@]}"; do
+  FOUND_ID=$(api_call "$(jq -n --arg name "$TEMPLATE_NAME" '{jsonrpc:"2.0",method:"template.get",params:{output:["templateid","name"],filter:{name:[$name]}},id:6}')" | jq -r '.result[0].templateid // empty')
+  if [[ -z "$FOUND_ID" ]]; then echo "Required Zabbix template '$TEMPLATE_NAME' was not found" >&2; exit 1; fi
+  TEMPLATE_IDS+=("$FOUND_ID")
+done
+
+GROUPS_JSON=$(printf '%s\n' "${GROUP_IDS[@]}" | jq -Rsc 'split("\n")[:-1] | map({groupid:.})')
+TEMPLATES_JSON=$(printf '%s\n' "${TEMPLATE_IDS[@]}" | jq -Rsc 'split("\n")[:-1] | map({templateid:.})')
+CREATE_PAYLOAD=$(jq -n --arg host "$HOST_NAME" --arg name "$VISIBLE_NAME" --arg ip "$HOST_IP" --arg port "$ZABBIX_PORT" --arg proxy "$PROXY_ID" --argjson groups "$GROUPS_JSON" --argjson templates "$TEMPLATES_JSON" '{jsonrpc:"2.0",method:"host.create",params:{host:$host,name:$name,interfaces:[{type:1,main:1,useip:1,ip:$ip,dns:"",port:$port}],groups:$groups,templates:$templates,monitored_by:1,proxyid:$proxy},id:7}')
+CREATE_RESPONSE=$(api_call "$CREATE_PAYLOAD")
+if jq -e '.error' >/dev/null <<<"$CREATE_RESPONSE"; then echo "$CREATE_RESPONSE" | jq . >&2; exit 1; fi
+NEW_HOST_ID=$(jq -r '.result.hostids[0] // empty' <<<"$CREATE_RESPONSE")
+if [[ -z "$NEW_HOST_ID" ]]; then echo "Zabbix host creation returned no hostid" >&2; exit 1; fi
+HOST_ID="$NEW_HOST_ID"
+HOST=$(get_host)
+matches_proxy "$HOST" || { echo "New host proxy readback mismatch" >&2; exit 1; }
+echo HOST_CREATED

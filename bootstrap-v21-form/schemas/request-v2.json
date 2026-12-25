@@ -1,0 +1,727 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/server-bootstrap/request-v2.json",
+  "title": "Server Bootstrap Request v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "api_version",
+    "request",
+    "connection",
+    "targets"
+  ],
+  "properties": {
+    "api_version": {
+      "const": "2.0"
+    },
+    "request": {
+      "type": "object",
+      "required": [
+        "project_name",
+        "execution_mode"
+      ],
+      "properties": {
+        "project_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execution_mode": {
+          "enum": [
+            "plan",
+            "apply"
+          ]
+        },
+        "requested_by": {
+          "type": "string"
+        },
+        "change_ticket": {
+          "type": "string"
+        },
+        "preflight": {
+          "enum": [
+            "offline",
+            "live"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "connection": {
+      "type": "object",
+      "required": [
+        "ansible_user",
+        "privilege_mode"
+      ],
+      "properties": {
+        "ansible_user": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
+        },
+        "privilege_mode": {
+          "enum": [
+            "direct_root",
+            "sudo"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "ansible_user": {
+              "const": "root"
+            },
+            "privilege_mode": {
+              "const": "direct_root"
+            }
+          }
+        },
+        {
+          "properties": {
+            "ansible_user": {
+              "not": {
+                "const": "root"
+              }
+            },
+            "privilege_mode": {
+              "const": "sudo"
+            }
+          }
+        }
+      ]
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "target_ip",
+          "operations",
+          "hostname"
+        ],
+        "properties": {
+          "target_ip": {
+            "type": "string",
+            "format": "ipv4"
+          },
+          "hostname": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "enum": [
+                  "manual",
+                  "generated"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{0,253}$"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          },
+          "stack": {
+            "type": "string"
+          },
+          "server_description": {
+            "type": "string"
+          },
+          "operations": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "set-hostname",
+                "generate-hostname",
+                "ad-realm-join",
+                "update-sshconfig",
+                "lvm",
+                "install-nginx",
+                "install-openresty",
+                "install-haproxy",
+                "install-redis",
+                "app_server",
+                "zabbix-config-base",
+                "zabbix-config-for-nginx",
+                "zabbix-config-for-haproxy",
+                "zabbix-config-for-openresty"
+              ]
+            }
+          },
+          "topology": {
+            "type": "object",
+            "properties": {
+              "ha_group": {
+                "type": "string"
+              },
+              "ha_role": {
+                "enum": [
+                  "master",
+                  "backup"
+                ]
+              }
+            },
+            "required": [
+              "ha_group",
+              "ha_role"
+            ],
+            "additionalProperties": false
+          },
+          "profiles": {
+            "type": "object",
+            "properties": {
+              "monitoring": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "topology": {
+      "type": "object",
+      "properties": {
+        "ha_groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "service",
+              "members"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "service": {
+                "enum": [
+                  "nginx",
+                  "haproxy",
+                  "openresty"
+                ]
+              },
+              "members": {
+                "type": "object",
+                "required": [
+                  "master",
+                  "backup"
+                ],
+                "properties": {
+                  "master": {
+                    "type": "string",
+                    "format": "ipv4"
+                  },
+                  "backup": {
+                    "type": "string",
+                    "format": "ipv4"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "keepalived": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "vip": {
+                    "type": "string",
+                    "format": "ipv4"
+                  },
+                  "vrid": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 255
+                  },
+                  "check_ports": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false
+              },
+              "synchronization": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/[A-Za-z0-9_+./-]+$"
+                    },
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "profiles": {
+      "type": "object",
+      "properties": {
+        "monitoring": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "shared",
+                  "nginx",
+                  "haproxy",
+                  "openresty"
+                ]
+              },
+              "agent": {
+                "type": "object",
+                "properties": {
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  }
+                },
+                "additionalProperties": false
+              },
+              "socket_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.-]+$"
+                    },
+                    "host": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "port": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "host",
+                    "port"
+                  ]
+                }
+              },
+              "nginx": {
+                "type": "object",
+                "properties": {
+                  "uri_checks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "uri_name",
+                        "nginx_log_file_path",
+                        "log_format"
+                      ],
+                      "properties": {
+                        "uri_name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "nginx_log_file_path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "log_format": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "haproxy": {
+                "type": "object",
+                "properties": {
+                  "uri_checks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "uri_name",
+                        "haproxy_log_file_path",
+                        "log_format"
+                      ],
+                      "properties": {
+                        "uri_name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "haproxy_log_file_path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "log_format": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "openresty": {
+                "type": "object",
+                "properties": {
+                  "uri_checks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "uri_name",
+                        "nginx_log_file_path",
+                        "log_format"
+                      ],
+                      "properties": {
+                        "uri_name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "nginx_log_file_path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "log_format": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "zabbix_add": {
+                "enum": [
+                  "yes",
+                  "no",
+                  true,
+                  false
+                ],
+                "default": "yes"
+              },
+              "proxy": {
+                "type": "object",
+                "properties": {
+                  "selection": {
+                    "enum": [
+                      "automatic"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "ssl_check_host": {
+                "type": "string",
+                "minLength": 1
+              },
+              "zabbix_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ssl_check_port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "storage_profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "volume_groups"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "volume_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/profileVG"
+            },
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "storage_plans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "target_ip"
+        ],
+        "properties": {
+          "target_ip": {
+            "type": "string",
+            "format": "ipv4"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "volume_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/vg"
+            },
+            "minItems": 1
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {
+              "volume_groups": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "physical_volumes": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^/dev/"
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "physical_volumes"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "profile"
+            ],
+            "not": {
+              "required": [
+                "volume_groups"
+              ]
+            }
+          },
+          {
+            "required": [
+              "volume_groups"
+            ],
+            "not": {
+              "required": [
+                "overrides"
+              ]
+            }
+          }
+        ],
+        "additionalProperties": false
+      }
+    },
+    "security": {
+      "type": "object",
+      "properties": {
+        "apply_acknowledgement": {
+          "type": "boolean"
+        },
+        "lvm_wipe_acknowledgement": {
+          "type": "boolean"
+        },
+        "sshconfig_acknowledgement": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "operations_policy": {
+      "type": "object",
+      "properties": {
+        "fail_on_unassigned_operation": {
+          "type": "boolean"
+        },
+        "fail_on_partial_execution": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "vg": {
+      "type": "object",
+      "required": [
+        "vg_name",
+        "physical_volumes",
+        "logical_volumes"
+      ],
+      "properties": {
+        "vg_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+_.-]+$"
+        },
+        "physical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^/dev/"
+          },
+          "uniqueItems": true
+        },
+        "logical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "lv_name",
+              "size",
+              "filesystem",
+              "mount_point"
+            ],
+            "properties": {
+              "lv_name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9+_.-]+$"
+              },
+              "size": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(100%FREE|[1-9][0-9]{0,14}[kKmMgGtTpPeE]([iI]?[bB])?)$"
+              },
+              "filesystem": {
+                "enum": [
+                  "xfs",
+                  "ext4"
+                ]
+              },
+              "mount_point": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "allow_extend": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "profileVG": {
+      "type": "object",
+      "required": [
+        "vg_name",
+        "logical_volumes"
+      ],
+      "properties": {
+        "vg_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+_.-]+$"
+        },
+        "physical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^/dev/"
+          },
+          "uniqueItems": true
+        },
+        "logical_volumes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "lv_name",
+              "size",
+              "filesystem",
+              "mount_point"
+            ],
+            "properties": {
+              "lv_name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9+_.-]+$"
+              },
+              "size": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(100%FREE|[1-9][0-9]{0,14}[kKmMgGtTpPeE]([iI]?[bB])?)$"
+              },
+              "filesystem": {
+                "enum": [
+                  "xfs",
+                  "ext4"
+                ]
+              },
+              "mount_point": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "allow_extend": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

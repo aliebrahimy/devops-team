@@ -1,0 +1,15 @@
+{
+  "zabbix_server": {{ zabbix_server | to_json }},
+  "zabbix_port": {{ zabbix_sender_port | default(10053) | int }},
+  "zabbix_hostname": {{ user_defined_hostname | to_json }},
+  "service": {{ srvb_web_service | to_json }},
+  "nginx_config": {{ srvb_web_config | to_json }},
+  "nginx_binary": {{ srvb_web_binary | to_json }},
+  "nginx_prefix": {{ srvb_web_prefix | to_json }},
+  "stat_url": {{ srvb_web_status_url | to_json }},
+  "stats_username": {{ (stats_username | default('')) | to_json }},
+  "stats_password": {{ (stats_password | default('')) | to_json }},
+  "state_dir": {{ nginx_monitoring_state_dir | to_json }},
+  "survey_uris": {{ nginx_uris | default([]) | to_json }},
+  "survey_uri_mon": {{ nginx_uri_mon_parsed | default([]) | to_json }}
+}

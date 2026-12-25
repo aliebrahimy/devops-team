@@ -1,0 +1,116 @@
+#!/bin/bash
+
+ZABBIX_URL={{ lookup('env', 'ZABBIX_URL') | quote }}
+USERNAME={{ lookup('env', 'ZABBIX_USER') | quote }}
+PASSWORD={{ lookup('env', 'ZABBIX_PASSWORD') | quote }}
+
+HOST_NAME={{ user_defined_hostname | quote }}
+VISIBLE_NAME={{ server_description | quote }}
+HOST_IP="{{ target_ip }}"
+ZABBIX_PORT={{ zabbix_listen_port }}
+
+# Login
+AUTH_TOKEN=$(curl -k -s -X POST -H 'Content-Type: application/json' \
+-d "{
+  \"jsonrpc\": \"2.0\",
+  \"method\": \"user.login\",
+  \"params\": {
+    \"username\": \"$USERNAME\",
+    \"password\": \"$PASSWORD\"
+  },
+  \"id\": 1
+}" $ZABBIX_URL | jq -r '.result')
+
+if [[ -z "$AUTH_TOKEN" || "$AUTH_TOKEN" == "null" ]]; then
+    echo "❌ Login failed"
+    exit 1
+fi
+
+echo "✅ Auth token received."
+
+# Get Host ID
+HOST_ID=$(curl -k -s -X POST -H "Authorization: Bearer $AUTH_TOKEN" -H 'Content-Type: application/json' \
+-d "{
+  \"jsonrpc\":\"2.0\",
+  \"method\":\"host.get\",
+  \"params\":{
+      \"filter\":{
+          \"host\":[\"$HOST_NAME\"]
+      }
+  },
+  \"id\":2
+}" $ZABBIX_URL | jq -r '.result[0].hostid')
+
+if [[ -z "$HOST_ID" || "$HOST_ID" == "null" ]]; then
+    echo "❌ Host not found"
+    exit 1
+fi
+
+echo "✅ HostID = $HOST_ID"
+
+# Get Interface ID
+INTERFACE_ID=$(curl -k -s -X POST -H "Authorization: Bearer $AUTH_TOKEN" -H 'Content-Type: application/json' \
+-d "{
+  \"jsonrpc\":\"2.0\",
+  \"method\":\"hostinterface.get\",
+  \"params\":{
+      \"hostids\":[\"$HOST_ID\"]
+  },
+  \"id\":3
+}" $ZABBIX_URL | jq -r '.result[0].interfaceid')
+
+if [[ -z "$INTERFACE_ID" || "$INTERFACE_ID" == "null" ]]; then
+    echo "❌ Interface not found"
+    exit 1
+fi
+
+echo "✅ InterfaceID = $INTERFACE_ID"
+
+{% for item in socket_scripts | default([]) %}
+
+ITEM_NAME="Socket Connection to {{ item.host }}"
+ITEM_KEY="{{ item.name }}"
+
+echo "Creating item: $ITEM_NAME"
+
+ITEM_RESULT=$(curl -k -s -X POST -H "Authorization: Bearer $AUTH_TOKEN" -H 'Content-Type: application/json' \
+-d "{
+    \"jsonrpc\":\"2.0\",
+    \"method\":\"item.create\",
+    \"params\":{
+        \"hostid\":\"$HOST_ID\",
+        \"interfaceid\":\"$INTERFACE_ID\",
+        \"name\":\"$ITEM_NAME\",
+        \"key_\":\"$ITEM_KEY\",
+        \"type\":0,
+        \"value_type\":3,
+        \"delay\":\"30s\"
+    },
+    \"id\":10
+}" $ZABBIX_URL)
+
+echo "$ITEM_RESULT" | jq .
+
+ITEM_ID=$(echo "$ITEM_RESULT" | jq -r '.result.itemids[0]')
+
+if [[ -n "$ITEM_ID" && "$ITEM_ID" != "null" ]]; then
+
+    echo "Creating trigger for $ITEM_NAME"
+
+    curl -k -s -X POST -H "Authorization: Bearer $AUTH_TOKEN" -H 'Content-Type: application/json' \
+    -d "{
+      \"jsonrpc\":\"2.0\",
+      \"method\":\"trigger.create\",
+      \"params\":{
+        \"description\":\"$ITEM_NAME is DOWN\",
+        \"priority\":4,
+        \"expression\":\"last(/$HOST_NAME/$ITEM_KEY)=0\"
+      },
+      \"id\":11
+    }" $ZABBIX_URL | jq .
+
+fi
+
+{% endfor %}
+
+echo "✅ Finished."

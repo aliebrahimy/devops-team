@@ -1,0 +1,10 @@
+---
+# Supply these through an AWX Credential / EE environment. Never store secrets here.
+zabbix_url: "{{ lookup('env', 'ZABBIX_URL') | default('', true) }}"
+zabbix_user: "{{ lookup('env', 'ZABBIX_USER') | default('', true) }}"
+zabbix_password: "{{ lookup('env', 'ZABBIX_PASSWORD') | default('', true) }}"
+proxy_monitoring_hosts: "{{ lookup('env', 'ZABBIX_PROXY_MONITORING_HOSTS_JSON') | default('{}', true) | from_json }}"
+zabbix_proxy_max_metric_age: 900
+zabbix_proxy_host_weight: 40
+zabbix_proxy_cpu_weight: 40
+zabbix_proxy_memory_weight: 20

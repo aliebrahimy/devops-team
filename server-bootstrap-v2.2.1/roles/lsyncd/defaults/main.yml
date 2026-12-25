@@ -1,0 +1,27 @@
+---
+# Required inputs from AnsibleForms: lsyncd_master_ip, lsyncd_backup_ip
+lsyncd_service_candidates:
+  - openresty
+  - nginx
+  - haproxy
+lsyncd_default_paths:
+  openresty:
+    - "{{ (openresty_prefix | default((srvb_paths | default({})).get('openresty', {}).get('prefix','/usr/local/openresty'))) ~ '/nginx/conf/' }}"
+  nginx:
+    - "{{ (srvb_paths | default({})).get('nginx', {}).get('config_dir','/etc/nginx') ~ '/' }}"
+  haproxy:
+    - "{{ (haproxy_config_path | default('/etc/haproxy/haproxy.cfg')) | dirname }}/"
+# Override only when both hosts run multiple supported services.
+lsyncd_lb_type: auto
+# Optional OpenResty directories are selected only when present on Master.
+lsyncd_optional_paths:
+  openresty:
+    - "{{ (openresty_prefix | default((srvb_paths | default({})).get('openresty', {}).get('prefix','/usr/local/openresty'))) ~ '/nginx/lua/' }}"
+    - "{{ (openresty_prefix | default((srvb_paths | default({})).get('openresty', {}).get('prefix','/usr/local/openresty'))) ~ '/nginx/ssl/' }}"
+lsyncd_custom_paths: []
+lsyncd_key_path: /root/.ssh/lsyncd_ed25519
+lsyncd_config_path: /etc/lsyncd/lsyncd.conf.lua
+lsyncd_log_path: /var/log/lsyncd/lsyncd.log
+lsyncd_status_path: /var/log/lsyncd/lsyncd-status.log
+lsyncd_status_interval: 10
+lsyncd_delete_mode: running

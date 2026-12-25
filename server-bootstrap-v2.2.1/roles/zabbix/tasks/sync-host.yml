@@ -1,0 +1,44 @@
+---
+# Run inside the EE. Keep the result on each inventory host, not on localhost.
+- name: Reconcile Zabbix host and selected proxy
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  block:
+    - name: Check technical name, selected proxy and registration policy
+      ansible.builtin.assert:
+        that:
+          - user_defined_hostname | default('') | trim | length > 0
+          - zabbix_proxy_name | default('') | trim | length > 0
+          - (srvb_profile_zabbix_add | default('no') | string | trim | lower) in ['yes', 'no', 'true', 'false']
+    - name: Check existing host even if creation is disabled
+      ansible.builtin.command:
+        argv: [bash, -s]
+        stdin: "{{ lookup('ansible.builtin.template', 'add-host-to-zabbix.sh.j2') }}"
+      register: srvb_zbx_sync
+      no_log: true
+      changed_when: (srvb_zbx_sync.stdout_lines | default([]) | last | default('')) in ['PROXY_UPDATED', 'HOST_CREATED']
+
+    - name: Record verified host outcome
+      ansible.builtin.set_fact:
+        srvb_zabbix_sync_status: "{{ srvb_zbx_sync.stdout_lines | last }}"
+      failed_when: srvb_zbx_sync.stdout_lines | last not in ['PROXY_UPDATED', 'PROXY_UNCHANGED', 'HOST_CREATED', 'MISSING_SKIPPED']
+
+    - name: Report Zabbix synchronization without API credentials
+      ansible.builtin.debug:
+        msg:
+          host: "{{ user_defined_hostname }}"
+          selected_proxy: "{{ zabbix_proxy_name }}"
+          status: "{{ srvb_zabbix_sync_status }}"
+
+    - name: Create socket items only for a host created by this run
+      ansible.builtin.command:
+        argv: [bash, -s]
+        stdin: "{{ lookup('ansible.builtin.template', 'add-socket-item-zabbix.sh.j2') }}"
+      no_log: true
+      when:
+        - srvb_zabbix_sync_status == 'HOST_CREATED'
+        - srvb_profile_zabbix_add | default('no') | bool
+        - socket_scripts | default([]) | length > 0

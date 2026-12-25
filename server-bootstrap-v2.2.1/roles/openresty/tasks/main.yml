@@ -1,0 +1,232 @@
+---
+- name: Validate supported platform
+  assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_os_family in ['RedHat', 'Debian', 'Suse', 'Archlinux']
+    fail_msg: "Unsupported OS family: {{ ansible_os_family }}. Provide a custom dependency installer for this family."
+
+- name: Verify source archive on Ansible controller
+  stat:
+    path: "{{ role_path }}/files/{{ openresty_source_archive }}"
+  delegate_to: localhost
+  become: false
+  register: openresty_tar
+
+- name: Require source archive
+  assert:
+    that: openresty_tar.stat.exists
+    fail_msg: "Put {{ openresty_source_archive }} in openresty/files/ on the controller."
+
+- name: Create build directory
+  file:
+    path: "{{ openresty_build_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Create OpenResty log directory after storage provisioning
+  ansible.builtin.file:
+    path: "{{ openresty_log_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Copy offline source
+  copy:
+    src: "{{ openresty_source_archive }}"
+    dest: "{{ openresty_build_dir }}/{{ openresty_source_archive }}"
+    mode: '0644'
+
+- name: Check offline package directory on controller
+  stat:
+    path: "{{ role_path }}/files/packages/{{ ansible_os_family }}/{{ ansible_distribution_major_version }}"
+  delegate_to: localhost
+  become: false
+  register: openresty_packages
+  when: openresty_install_offline_dependencies | bool
+
+- name: Require offline packages for selected distribution family and major version
+  assert:
+    that: openresty_packages.stat.isdir | default(false)
+    fail_msg: "Prepare files/packages/{{ ansible_os_family }}/{{ ansible_distribution_major_version }}/ with dependencies and transitive dependencies."
+  when: openresty_install_offline_dependencies | bool
+
+- name: Copy offline packages
+  copy:
+    src: "packages/{{ ansible_os_family }}/{{ ansible_distribution_major_version }}/"
+    dest: "{{ openresty_build_dir }}/packages/"
+  when: openresty_install_offline_dependencies | bool
+
+- name: Install offline dependencies by distribution family
+  include_tasks: "dependencies/{{ ansible_os_family }}.yml"
+  when: openresty_install_offline_dependencies | bool
+
+- name: Install build dependencies from configured repositories
+  include_tasks: dependencies/configured-repo.yml
+  when:
+    - openresty_install_repo_dependencies | bool
+    - not (openresty_install_offline_dependencies | bool)
+
+- name: Verify build tools and development headers
+  shell: |
+    set -eu
+    command -v gcc
+    command -v make
+    command -v tar
+    test -f /usr/include/openssl/ssl.h || find /usr/include -path '*/openssl/ssl.h' | grep -q .
+    test -f /usr/include/zlib.h || find /usr/include -name zlib.h | grep -q .
+    (test -f /usr/include/pcre.h || test -f /usr/include/pcre2.h || find /usr/include -name pcre.h -o -name pcre2.h | grep -q .)
+    (test -f /usr/include/gd.h || find /usr/include -name gd.h | grep -q .)
+  args:
+    executable: /bin/sh
+  changed_when: false
+
+- name: Extract source
+  unarchive:
+    src: "{{ openresty_build_dir }}/{{ openresty_source_archive }}"
+    dest: "{{ openresty_build_dir }}"
+    remote_src: true
+    creates: "{{ openresty_build_dir }}/openresty-{{ openresty_version }}/configure"
+
+- name: Verify bundled lua-resty-core includes ngx.balancer
+  shell: |
+    find bundle -path '*/lua-resty-core-*/lib/ngx/balancer.lua' -type f | grep -q .
+    find bundle -path '*/lua-resty-core-*/lib/resty/core.lua' -type f | grep -q .
+  args:
+    chdir: "{{ openresty_build_dir }}/openresty-{{ openresty_version }}"
+    executable: /bin/sh
+  changed_when: false
+  when: openresty_verify_lua_balancer | bool
+
+- name: Check whether OpenResty configuration already exists
+  stat:
+    path: "{{ openresty_prefix }}/nginx/conf/nginx.conf"
+  register: openresty_existing_config
+
+- name: Check installed build marker
+  stat:
+    path: "{{ openresty_prefix }}/.ansible-openresty-{{ openresty_version }}"
+  register: openresty_marker
+
+- name: Build and install OpenResty
+  shell: |
+    set -eu
+    ./configure --prefix={{ openresty_prefix | quote }} --http-log-path={{ (openresty_log_dir ~ '/access.log') | quote }} --error-log-path={{ (openresty_log_dir ~ '/error.log') | quote }} {{ openresty_configure_flags | join(' ') }}
+    make -j{{ openresty_build_jobs | int }}
+    make install
+    touch {{ (openresty_prefix ~ '/.ansible-openresty-' ~ openresty_version) | quote }}
+  args:
+    chdir: "{{ openresty_build_dir }}/openresty-{{ openresty_version }}"
+    executable: /bin/sh
+  when: not openresty_marker.stat.exists
+  notify: Restart OpenResty
+
+# These checks deliberately run even if the version marker already exists.
+# The Lua sources may be installed but unreadable by the nginx worker.
+- name: Check installed ngx.balancer library
+  stat:
+    path: "{{ openresty_prefix }}/lualib/ngx/balancer.lua"
+  register: openresty_balancer_library
+  when: openresty_verify_lua_balancer | bool
+
+- name: Require installed ngx.balancer library
+  assert:
+    that:
+      - openresty_balancer_library.stat.isreg | default(false)
+    fail_msg: >-
+      ngx.balancer is missing at {{ openresty_prefix }}/lualib/ngx/balancer.lua.
+      The installed version marker may be stale; verify source bundle and rebuild.
+  when: openresty_verify_lua_balancer | bool
+
+- name: Find Lua library directories
+  find:
+    paths: "{{ openresty_prefix }}/lualib"
+    file_type: directory
+    recurse: true
+  register: openresty_lua_dirs
+  when: openresty_verify_lua_balancer | bool
+
+- name: Ensure Lua library root is traversable
+  file:
+    path: "{{ openresty_prefix }}/lualib"
+    state: directory
+    mode: '0755'
+  when: openresty_verify_lua_balancer | bool
+
+- name: Ensure Lua library subdirectories are traversable
+  file:
+    path: "{{ item.path }}"
+    mode: '0755'
+  loop: "{{ openresty_lua_dirs.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: openresty_verify_lua_balancer | bool
+
+- name: Find Lua library source and bytecode files
+  find:
+    paths: "{{ openresty_prefix }}/lualib"
+    patterns: '*.lua,*.ljbc'
+    file_type: file
+    recurse: true
+  register: openresty_lua_files
+  when: openresty_verify_lua_balancer | bool
+
+- name: Make Lua library files readable by nginx workers
+  file:
+    path: "{{ item.path }}"
+    mode: '0644'
+  loop: "{{ openresty_lua_files.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: openresty_verify_lua_balancer | bool
+
+- name: Verify ngx.balancer is readable by the configured worker user
+  command: >-
+    su -s /bin/sh {{ openresty_lua_worker_user | quote }} -c
+    {{ ('test -r ' ~ openresty_prefix ~ '/lualib/ngx/balancer.lua && test -r ' ~ openresty_prefix ~ '/lualib/resty/core.lua') | quote }}
+  changed_when: false
+  when: openresty_verify_lua_balancer | bool
+
+- name: Configure timing-capable access log for a new unmanaged OpenResty configuration
+  ansible.builtin.blockinfile:
+    path: "{{ openresty_prefix }}/nginx/conf/nginx.conf"
+    insertafter: '^http\s*\{'
+    marker: "    # {mark} BOOTSTRAP ACCESS LOG"
+    block: |
+      log_format bootstrap_monitor '$remote_addr - $remote_user [$time_local] "$request" '
+                                   '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
+                                   'request_time=$request_time';
+      access_log {{ openresty_log_dir }}/access.log bootstrap_monitor;
+  when:
+    - not openresty_existing_config.stat.exists
+    - not openresty_marker.stat.exists
+    - not openresty_manage_config | bool
+  notify: Restart OpenResty
+
+- name: Deploy optional nginx configuration
+  template:
+    src: nginx.conf.j2
+    dest: "{{ openresty_prefix }}/nginx/conf/nginx.conf"
+    mode: '0644'
+    backup: true
+  when: openresty_manage_config | bool
+  notify: Restart OpenResty
+
+- name: Install systemd unit
+  template:
+    src: openresty.service.j2
+    dest: /etc/systemd/system/openresty.service
+    mode: '0644'
+  notify: Restart OpenResty
+
+- name: Validate OpenResty configuration
+  command: "{{ openresty_prefix }}/bin/openresty -t -c {{ openresty_prefix }}/nginx/conf/nginx.conf"
+  changed_when: false
+
+- name: Enable and start OpenResty
+  systemd:
+    name: openresty
+    enabled: true
+    state: started
+    daemon_reload: true
