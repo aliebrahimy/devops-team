@@ -207,15 +207,26 @@ def snapshot(groups,run):
                     linear=all(x['segtype']=='linear' for x in rows) and lv['lv_attr'].startswith('-w') and lv['lv_attr'][4:6] in ('a-','ao'))
             def matches(src):
                 return same(src,path) or bool(uuid and src=='UUID='+uuid)
-            conflict=False
+            conflicts=[]
             if rows and lv['lv_attr'][5]=='o' and not any(same(x[0],path) for x in mounts):
-                conflict=True
+                conflicts.append('LV '+path+' is open but has no matching mount in this namespace (possible other consumer or namespace)')
             flags=[]
-            for entries in [mounts,fstab]:
+            for origin,entries in [('active mount',mounts),('fstab',fstab)]:
                 selected=[e for e in entries if len(e)==3 and (e[1]==mp or matches(e[0]))]
-                conflict |= len(selected)>1 or any(not matches(src) or dst!=mp or typ!=l['filesystem'] for src,dst,typ in selected)
+                if len(selected)>1:
+                    conflicts.append(origin+': multiple entries for destination or requested LV')
+                for src,dst,typ in selected:
+                    reason=[]
+                    if not matches(src):reason.append('different source (expected '+path+')')
+                    if dst!=mp:reason.append('requested LV assigned elsewhere')
+                    if typ!=l['filesystem']:reason.append('filesystem mismatch (expected '+l['filesystem']+')')
+                    if reason:
+                        conflicts.append(origin+': '+src+' -> '+dst+' ('+typ+'): '+', '.join(reason))
                 flags.append(bool(selected))
-            conflict |= any(len(e)>1 and e[1].startswith(mp+'/') for e in mounts+fstab)
+                for entry in entries:
+                    if len(entry)>1 and entry[1].startswith(mp+'/'):
+                        conflicts.append(origin+': nested mount '+entry[1]+' (source '+entry[0]+')')
+            conflict=bool(conflicts)
             migration=None
             backup,temporary,journal_path=migration_paths(mp)
             journal=read_journal(journal_path)
@@ -224,7 +235,7 @@ def snapshot(groups,run):
             if journal:
                 require(journal.get('stage')=='committed' and journal.get('source')==mp and journal.get('device')==path and journal.get('uuid')==uuid and all(flags) and not conflict,
                         'Migration journal requires manual review: '+migration_paths(mp)[2])
-            require(not conflict,'Mount or fstab conflicts with '+mp)
+            require(not conflict,'Mount or fstab conflicts with '+mp+': '+'; '.join(conflicts))
             if not flags[0] and os.path.isdir(mp) and os.listdir(mp):
                 require(l.get('existing_data_policy','fail')=='migrate','Non-empty mount directory (migration not enabled): '+mp)
                 require(not flags[1],'Existing fstab entry prevents migration: '+mp)

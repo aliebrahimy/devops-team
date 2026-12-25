@@ -37,6 +37,22 @@ class Probe(unittest.TestCase):
         self.mount=''
         self.lv['lv_attr']='-wi-a-----'
         self.assertTrue(self.inspect()[0]['persisted'])
+    def test_diagnostic_nested_overlay(self):
+        self.mount='/dev/data/logs /logs ext4\noverlay /logs/overlay2/id/merged overlay\n'
+        with self.assertRaisesRegex(ValueError,'active mount: nested mount /logs/overlay2/id/merged'):
+            self.inspect()
+    def test_diagnostic_fstab_other_source(self):
+        self.fstab='UUID=previous /logs ext4 defaults 0 2\n'
+        with self.assertRaisesRegex(ValueError,'fstab: UUID=previous -> /logs .*different source'):
+            self.inspect()
+    def test_diagnostic_lv_elsewhere(self):
+        self.mount='/dev/data/logs /other ext4\n'
+        with self.assertRaisesRegex(ValueError,'active mount: /dev/data/logs -> /other .*assigned elsewhere'):
+            self.inspect()
+    def test_diagnostic_open_unmounted_lv(self):
+        self.mount=''
+        with self.assertRaisesRegex(ValueError,'LV /dev/data/logs is open but has no matching mount'):
+            self.inspect()
 def negative(name,fn):
     def test(self):
         fn(self)
