@@ -18,9 +18,6 @@
           ansible.builtin.assert:
             that: (lookup('env','ZABBIX_PROXY_MAP_JSON') | from_json)[zabbix_proxy_name] | trim | length > 0
           when: sb.live and sb.ops | select('match','^zabbix-') | list | length > 0
-        - name: Preview existing Zabbix assignments using read-only queries
-          ansible.builtin.include_tasks: monitoring-preview.yml
-          when: sb.live and sb.ops | select('match','^zabbix-') | list | length > 0
         - name: Reject collisions with pre-existing target aliases
           ansible.builtin.assert:
             that:
@@ -70,6 +67,11 @@
               - "'ad-realm-join' not in row.ops or ansible_facts.distribution in ['Ubuntu','RedHat'] or (ansible_facts.distribution == 'CentOS' and ansible_facts.distribution_major_version == '7')"
               - "'install-openresty' not in row.ops or ansible_facts.os_family in ['RedHat','Debian','Suse','Archlinux']"
               - "'install-haproxy' not in row.ops or ansible_facts.os_family in ['RedHat','Debian','Suse']"
+        - name: Require discovered technical hostname for existing-host monitoring
+          ansible.builtin.assert:
+            that: ansible_facts.hostname | default('') | trim | length > 0
+            fail_msg: "Unable to discover the current hostname for Zabbix monitoring."
+          when: row.hostname_mode == 'existing' and row.ops | select('match','^zabbix-') | list | length > 0
         - name: Check packages for plan
           ansible.builtin.package_facts:
             manager: auto
@@ -101,6 +103,13 @@
       loop: "{{ sb.rows | default([]) }}"
       loop_control:
         label: "{{ item.ip }}"
+    - name: Preview Zabbix assignments after target fact discovery
+      when: sb.valid and sb.live and not preflight_problem and sb.ops | select('match','^zabbix-') | list | length > 0
+      block:
+        - ansible.builtin.include_tasks: monitoring-preview.yml
+      rescue:
+        - ansible.builtin.set_fact:
+            preflight_problem: Zabbix monitoring preview failed
     - name: Publish operation plan
       ansible.builtin.debug:
         msg:

@@ -13,7 +13,7 @@
       params:
         output: [hostid, host, proxyid, monitored_by]
         filter:
-          host: ["{{ item.hostname }}"]
+          host: ["{{ hostvars[item.alias].ansible_facts.hostname if item.hostname_mode == 'existing' else item.hostname }}"]
     validate_certs: false
   register: sb_current_proxy
   failed_when: sb_current_proxy.json.result is not defined or sb_current_proxy.json.result | length > 1

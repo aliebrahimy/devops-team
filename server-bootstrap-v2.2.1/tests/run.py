@@ -8,7 +8,7 @@ env['PYTHONPATH']=os.pathsep.join([str(Path(p).expanduser()) for p in paths]+[en
 def run(*cmd):
     print('Running',*cmd,flush=True)
     subprocess.run(cmd,check=True,cwd=root,env=env)
-for name in ['validate_package','local_smoke','openresty','v22_regression','planning/storage','planning/probes','validation/contract','integration/collection_modules','schema/runtime','proxy_sync']:
+for name in ['validate_package','local_smoke','openresty','v22_regression','hostname_modes','planning/storage','planning/probes','validation/contract','integration/collection_modules','schema/runtime','proxy_sync']:
     run(sys.executable,'tests/'+name+'.py')
 run('ansible-playbook','-i','localhost,','tests/integration/role-syntax.yml','--syntax-check')
 run('ansible-playbook','-i','localhost,','bootstrap-v2.yml','-e','@awx-storage-plan.yml','--syntax-check')

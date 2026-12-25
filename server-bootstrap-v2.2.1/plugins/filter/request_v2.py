@@ -192,12 +192,16 @@ def build(raw,blocked=(),authenticated_user=""):
             host=t['hostname']
             generated='generate-hostname' in ops
             check(generated==(host['mode']=='generated'),'Hostname generation mismatch')
-            check(generated or host.get('value'),'Missing manual hostname for '+ip)
+            if host['mode']=='existing':
+                check('set-hostname' not in ops, 'Existing hostname mode cannot use set-hostname for '+ip)
+                check(not host.get('value'), 'Existing hostname mode cannot specify a hostname value for '+ip)
+            elif host['mode']=='manual':
+                check(bool(host.get('value')), 'Missing manual hostname for '+ip)
             if ops.intersection(CONTROL):check(t.get('server_description','').strip(),'Controller actions require description')
             if 'update-sshconfig' in ops:check(sec.get('sshconfig_acknowledgement') is True,'SSH configuration acknowledgement required')
             check(ops<=set(ORDER),'Unknown operation')
             selected.update(ops)
-            rows.append(dict(ip=ip,needs_target=bool(ops.difference(CONTROL) or ha.get('lsyncd_enabled')),alias='srvb_'+ip.replace('.','_'),hostname=host.get('value',''),description=t.get('server_description',''),
+            rows.append(dict(ip=ip,needs_target=bool(ops.difference(CONTROL) or ha.get('lsyncd_enabled')),alias='srvb_'+ip.replace('.','_'),hostname=host.get('value',''),hostname_mode=host['mode'],description=t.get('server_description',''),
                              ops=[x for x in ORDER if x in ops],stack=stack,ha=ha,storage=resolved.get(ip,{}),
                              monitoring=f.monitoring_settings(m,[t]) if m else {}))
         for ip,h in members.items():

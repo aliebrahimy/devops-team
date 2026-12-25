@@ -11,7 +11,7 @@
 | عمومی | connection.ansible_user و connection.privilege_mode | root با direct_root یا کاربر دارای sudo با sudo |
 | عمومی | operations_policy.fail_on_unassigned_operation | پیش‌فرض true، تخصیص‌های بلااستفاده شناسایی‌شده را خطا می‌کند |
 | عمومی | operations_policy.fail_on_partial_execution | پیش‌فرض true، خطای جزئی پس از انتشار گزارش باعث شکست Job می‌شود |
-| هر سرور | targets[].target_ip و hostname.mode | IP یکتا، manual با value یا generated همراه generate-hostname |
+| هر سرور | targets[].target_ip و hostname.mode | IP یکتا؛ manual با value، generated همراه generate-hostname، یا existing بدون تغییر نام |
 | هر سرور | targets[].operations و stack | فهرست عملیات و سرویس سازگار با HA و مانیتورینگ |
 | هر سرور | targets[].server_description | برای عملیات کنترلر لازم است |
 | هر سرور | targets[].profiles.monitoring | ارجاع به شناسه profiles.monitoring[] |

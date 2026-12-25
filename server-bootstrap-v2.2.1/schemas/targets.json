@@ -19,7 +19,8 @@
           "mode": {
             "enum": [
               "manual",
-              "generated"
+              "generated",
+              "existing"
             ]
           },
           "value": {

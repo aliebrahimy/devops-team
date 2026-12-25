@@ -80,7 +80,7 @@
     server_description: "{{ row.description }}"
     project_name: "{{ hostvars['localhost'].sb.audit.project }}"
     control_results: "{{ hostvars['localhost'].controller_log.get(row.ip,{}) }}"
-    user_defined_hostname: "{{ control_results.get('generate-hostname',{}).get('hostname',row.hostname) }}"
+    user_defined_hostname: "{{ control_results.get('generate-hostname',{}).get('hostname', (ansible_facts.hostname | default('')) if row.hostname_mode == 'existing' else row.hostname) }}"
     final_hostname: "{{ user_defined_hostname }}"
     zabbix_proxy_name: "{{ hostvars['localhost'].zabbix_proxy_name | default('') }}"
     zabbix_server: "{{ (lookup('env','ZABBIX_PROXY_MAP_JSON') | from_json)[zabbix_proxy_name] }}"

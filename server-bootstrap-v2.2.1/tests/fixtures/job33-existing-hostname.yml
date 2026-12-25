@@ -1,0 +1,47 @@
+request_v2:
+  api_version: '2.0'
+  request:
+    project_name: op
+    execution_mode: plan
+    preflight: offline
+    requested_by: test.operator
+    change_ticket: ''
+  connection:
+    ansible_user: root
+    privilege_mode: direct_root
+  targets:
+  - target_ip: 192.168.58.114
+    hostname:
+      mode: existing
+    operations:
+    - lvm
+    server_description: Linux-DC-Ubuntu-op-other-stack01-58-114
+    stack: other-stack
+  topology:
+    ha_groups: []
+  profiles:
+    monitoring: []
+  storage_profiles:
+  - id: app-data-1
+    volume_groups:
+    - vg_name: vg-op
+      logical_volumes:
+      - lv_name: opt-lv
+        size: 100%FREE
+        filesystem: ext4
+        mount_point: /var/lib/docker
+  storage_plans:
+  - target_ip: 192.168.58.114
+    profile: app-data-1
+    overrides:
+      volume_groups:
+        vg-op:
+          physical_volumes:
+          - /dev/sdb
+  security:
+    apply_acknowledgement: false
+    lvm_wipe_acknowledgement: false
+    sshconfig_acknowledgement: false
+  operations_policy:
+    fail_on_unassigned_operation: true
+    fail_on_partial_execution: true
