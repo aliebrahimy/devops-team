@@ -13,7 +13,9 @@
           selected_operations is defined or bootstrap_operations is defined or
           sb is defined or approved is defined or preflight_problem is defined or controller_failed is defined or operation_log is defined or stopped is defined or checked_ip is defined or
           controller_log is defined or row is defined or new_lvs is defined or storage_probe is defined or
-          lvm_plan is defined or lvm_preflight is defined or bootstrap_results is defined or
+          storage_migrations is defined or migration_action is defined or migration_result is defined or
+          disks_before is defined or after_vg is defined or after_lv is defined or after_fs is defined or after_migration is defined or
+          vg_updates is defined or lv_updates is defined or fs_updates is defined or mount_updates is defined or storage_verified is defined or lvm_plan is defined or lvm_preflight is defined or bootstrap_results is defined or
           srvb_host_ops is defined or server_roles is defined or bootstrap_plan_only is defined or
           ansible_run_tags != ['all'] or ansible_skip_tags | length > 0 or ansible_check_mode,
           (ansibleforms_user | default({})).username | default('')) }}

@@ -59,8 +59,27 @@
 - name: Recheck filesystems and mount destinations
   bootstrap_storage:
     groups: "{{ lvm_plan.volume_groups }}"
+    created: "{{ new_lvs | default([]) }}"
   register: after_fs
-  failed_when: after_fs.failed or (after_fs.actions | rejectattr('kind','equalto','mount') | list | length > 0)
+  failed_when: after_fs.failed or (after_fs.actions | rejectattr('kind','in',['mount','migration']) | list | length > 0)
+
+- name: Initialize migration report
+  ansible.builtin.set_fact:
+    storage_migrations: []
+
+- name: Migrate each opted-in nonempty source to a verified new LV
+  ansible.builtin.include_tasks: migrate.yml
+  loop: "{{ after_fs.actions | selectattr('kind','equalto','migration') | list }}"
+  loop_control:
+    loop_var: migration_action
+    label: "{{ migration_action.path }}"
+
+- name: Recheck storage after migration before mounting other LVs
+  bootstrap_storage:
+    groups: "{{ lvm_plan.volume_groups }}"
+    created: "{{ new_lvs | default([]) }}"
+  register: after_migration
+  failed_when: after_migration.failed or (after_migration.actions | rejectattr('kind','equalto','mount') | list | length > 0)
 
 - name: Mount filesystems and preserve existing fstab entries
   ansible.posix.mount:
@@ -69,7 +88,7 @@
     fstype: "{{ item.fs }}"
     state: "{{ 'ephemeral' if item.persisted else 'present' if item.mounted else 'mounted' }}"
     opts: "{{ omit if item.persisted else 'defaults' }}"
-  loop: "{{ after_fs.actions }}"
+  loop: "{{ after_migration.actions }}"
   register: mount_updates
 
 - name: Verify final storage state

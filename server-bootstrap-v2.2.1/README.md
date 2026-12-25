@@ -16,3 +16,6 @@ python tests/run.py --full
 ```
 
 نمونه‌های دیگر در awx-extra-vars-v2-example.yml و awx-openresty-plan.yml قرار دارند. جزئیات معماری، متغیرها، عملیات و نتایج تست در docs آمده است. فرم سازگار V4.5.8.27 به صورت فایل YAML جداگانه ارائه می‌شود. تغییرات V2.2.1 و قرارداد مسیرها در docs/V2.2.1-FA.md آمده‌اند.
+
+## V2.2.3
+See [opt-in LVM data migration and recovery](docs/V2.2.3-MIGRATION.md).

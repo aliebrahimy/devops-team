@@ -262,6 +262,7 @@ def report(raw,model,hosts,problem,controller):
             if op['status']=='RUNNING':op.update(status='FAILED',error='Host disconnected or execution interrupted')
         results.append(dict(target_ip=row['ip'],status=status,operations=ops,errors=([error] if error else [])+
             [o['error'] for o in ops if o.get('error')],resolved_storage=row['storage'],storage_actions=h.get('storage_probe',{}).get('actions',[]),
+            storage_migrations=h.get('storage_migrations',[]),
             monitoring_plan=hosts.get('localhost',{}).get('monitoring_preview',{}).get(row['ip'],{}),
             zabbix_sync_status=h.get('srvb_zabbix_sync_status','NOT_RUN')))
     return results

@@ -1,0 +1,11 @@
+---
+- name: Migrate verified source transactionally (services remain under manual control)
+  bootstrap_storage:
+    groups: "{{ lvm_plan.volume_groups }}"
+    created: "{{ new_lvs | default([]) }}"
+    migration: "{{ migration_action }}"
+  register: migration_result
+
+- name: Record migration and retained backup
+  ansible.builtin.set_fact:
+    storage_migrations: "{{ storage_migrations + [migration_result] }}"

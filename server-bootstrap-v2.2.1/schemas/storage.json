@@ -156,6 +156,9 @@
               },
               "allow_extend": {
                 "type": "boolean"
+              },
+              "existing_data_policy": {
+                "enum": ["fail", "migrate"]
               }
             },
             "additionalProperties": false
@@ -217,6 +220,9 @@
               },
               "allow_extend": {
                 "type": "boolean"
+              },
+              "existing_data_policy": {
+                "enum": ["fail", "migrate"]
               }
             },
             "additionalProperties": false

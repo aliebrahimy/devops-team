@@ -50,12 +50,11 @@
     - ansible.builtin.set_fact:
         operation_log: >-
           {{ operation_log | combine({'lvm': {'status':'SUCCESS', 'changed': (vg_updates.changed or lv_updates.changed
-          or fs_updates.changed or mount_updates.changed)}}) }}
+          or fs_updates.changed or mount_updates.changed or (storage_migrations | default([]) | length > 0))}}) }}
   rescue:
     - ansible.builtin.set_fact:
         operation_log: >-
-          {{ operation_log | combine({'lvm': {'status':'FAILED', 'error': ('Failed task: ' ~ (ansible_failed_task.name
-          | default('unknown')))}}) }}
+          {{ operation_log | combine({'lvm': {'status':'FAILED', 'error': (ansible_failed_result.msg | default('LVM task failed'))}}) }}
         stopped: true
 - name: Track nginx
   when: "'install-nginx' in row.ops and not stopped"
