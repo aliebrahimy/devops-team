@@ -20,7 +20,7 @@
         controller_log: {}
         preflight_problem: ""
         approved: false
-      no_log: true
+      no_log: false
     - name: Show validation outcome
       ansible.builtin.debug:
         msg: "{{ sb.error | default('Request accepted') }}"
